@@ -1,12 +1,20 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
   AttemptSnapshot,
   ModelStreamState,
   PreviewShapeEntry,
 } from "../hooks/useDrawStream";
 import { buildExportSvgString, downloadSvgFile } from "../utils/svg-export";
+import {
+  CORNER_ACCENT,
+  CORNER_BG,
+  CORNER_TEXT,
+  isStreamActive,
+  type Corner,
+} from "./duel-status";
 
 export interface InspectorStripProps {
+  corner: Corner;
   stream: ModelStreamState;
   viewedAttempt: 1 | 2;
   onSelectAttempt: (attempt: 1 | 2) => void;
@@ -17,87 +25,35 @@ export interface InspectorStripProps {
   onScrubChange: (count: number) => void;
   highlightedIndex: number | null;
   onHoverShape: (index: number | null) => void;
+  /** Blind Mode before reveal: hides metrics note and raw provider error text. */
   hideMetrics: boolean;
+  /** Opens the full auto-scrolling JSON console instead of the one-line ticker. */
   showLiveStream?: boolean;
   exportBaseName: string;
 }
 
-function formatStatusBadge(status: ModelStreamState["status"]): {
-  label: string;
-  className: string;
-  pulsing: boolean;
-} {
+const LABEL_CLS = "font-mono text-xs uppercase tracking-[0.08em] text-muted";
+const BUTTON_CLS =
+  "min-h-11 cursor-pointer border border-line-strong bg-transparent px-4 font-semibold text-paper hover:border-paper disabled:cursor-not-allowed disabled:opacity-40";
+const TICKER_TAIL_CHARS = 240;
+
+function attempt2Label(status: ModelStreamState["status"]): string {
   switch (status) {
-    case "streaming_1":
-      return {
-        label: "Streaming Attempt 1...",
-        className: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
-        pulsing: true,
-      };
     case "retrying_2":
-      return {
-        label: "Attempt 1 Failed → Retrying...",
-        className: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-        pulsing: true,
-      };
-    case "pass_attempt_1":
-      return {
-        label: "Attempt 1 Valid",
-        className: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-        pulsing: false,
-      };
+      return "Attempt 2 · live";
     case "pass_attempt_2":
-      return {
-        label: "Recovered on Attempt 2",
-        className: "border-teal-400/40 bg-teal-500/15 text-teal-200",
-        pulsing: false,
-      };
-    case "failed":
-      return {
-        label: "Failed (2/2)",
-        className: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-        pulsing: false,
-      };
-    case "provider_error":
-      return {
-        label: "Provider Error",
-        className: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-        pulsing: false,
-      };
+      return "Attempt 2 · healed";
     case "stopped":
-      return {
-        label: "Stopped",
-        className: "border-slate-600 bg-slate-800/80 text-slate-300",
-        pulsing: false,
-      };
-    case "idle":
+      return "Attempt 2 · stopped";
+    case "provider_error":
+      return "Attempt 2 · error";
     default:
-      return {
-        label: "Ready",
-        className: "border-slate-700 bg-slate-800/70 text-slate-400",
-        pulsing: false,
-      };
+      return "Attempt 2 · failed";
   }
 }
 
-function formatCost(cost: number | null): string {
-  if (cost === null) return "n/a";
-  if (cost < 0.0001 && cost > 0) return "<$0.0001";
-  return `$${cost.toFixed(4)}`;
-}
-
-function sumTokens(snapshot: AttemptSnapshot | null): string {
-  if (!snapshot) return "—";
-  const { promptTokens, completionTokens, thinkingTokens } = snapshot.metrics;
-  if (promptTokens === null || completionTokens === null) return "unknown tok";
-  const thinkPart =
-    thinkingTokens !== null && thinkingTokens > 0
-      ? ` (${thinkingTokens} think)`
-      : "";
-  return `${promptTokens} in / ${completionTokens} out${thinkPart}`;
-}
-
 export function InspectorStrip({
+  corner,
   stream,
   viewedAttempt,
   onSelectAttempt,
@@ -113,13 +69,18 @@ export function InspectorStrip({
   exportBaseName,
 }: InspectorStripProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(showLiveStream);
   const [copied, setCopied] = useState(false);
   const scrubberId = useId();
   const streamPreRef = useRef<HTMLPreElement | null>(null);
   const pinnedToBottomRef = useRef(true);
 
-  const isStreaming =
-    stream.status === "streaming_1" || stream.status === "retrying_2";
+  // The global toggle opens/closes every console; each card can still override it
+  useEffect(() => {
+    setConsoleOpen(showLiveStream);
+  }, [showLiveStream]);
+
+  const isStreaming = isStreamActive(stream.status);
   const hasRetry =
     stream.attempt1 !== null &&
     (stream.attempt2 !== null || stream.currentAttempt === 2);
@@ -127,7 +88,6 @@ export function InspectorStrip({
   const activeSnapshot: AttemptSnapshot | null =
     viewedAttempt === 1 ? stream.attempt1 : stream.attempt2;
 
-  const badge = formatStatusBadge(stream.status);
   const rawJsonText =
     activeSnapshot?.rawOutput ??
     (viewedAttempt === stream.currentAttempt ? stream.liveRawOutput : "");
@@ -137,15 +97,15 @@ export function InspectorStrip({
 
   useEffect(() => {
     pinnedToBottomRef.current = true;
-  }, [viewedAttempt]);
+  }, [viewedAttempt, consoleOpen]);
 
   useEffect(() => {
-    if (!showLiveStream || !pinnedToBottomRef.current) return;
+    if (!consoleOpen || !pinnedToBottomRef.current) return;
     const el = streamPreRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [rawJsonText, showLiveStream, viewedAttempt]);
+  }, [rawJsonText, consoleOpen, viewedAttempt]);
 
   const handleStreamScroll = () => {
     const el = streamPreRef.current;
@@ -178,237 +138,231 @@ export function InspectorStrip({
     }
   };
 
-  // Compute aggregate metrics across completed attempts
-  const completedAttempts = [stream.attempt1, stream.attempt2].filter(
-    (a): a is AttemptSnapshot => a !== null,
-  );
-  const totalCost =
-    completedAttempts.length > 0 &&
-    completedAttempts.every((a) => a.metrics.estimatedCostUsd !== null)
-      ? completedAttempts.reduce(
-          (acc, a) => acc + (a.metrics.estimatedCostUsd ?? 0),
-          0,
-        )
-      : null;
+  const showLayers = !isStreaming && displayedShapes.length > 1;
+  const metricsNote =
+    hideMetrics && stream.status !== "idle" ? (
+      <span className="font-mono text-xs text-muted">metrics hidden until reveal</span>
+    ) : null;
+
+  const attemptToggle = hasRetry ? (
+    <div role="group" aria-label="Compare validation attempts" className="flex">
+      {([1, 2] as const).map((n) => {
+        const active = viewedAttempt === n;
+        return (
+          <button
+            key={n}
+            type="button"
+            onClick={() => onSelectAttempt(n)}
+            aria-pressed={active}
+            className={`min-h-11 cursor-pointer border px-3 text-sm ${
+              active
+                ? "border-paper bg-paper font-bold text-ink"
+                : "border-line-strong bg-transparent font-semibold text-paper hover:border-paper"
+            }`}
+          >
+            {n === 1 ? "Attempt 1 · failed" : attempt2Label(stream.status)}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  let statusLine: ReactNode = null;
+  if (stream.status === "provider_error" && stream.providerError) {
+    statusLine = (
+      <p className="m-0 truncate border border-coral bg-ink px-3 py-2.5 font-mono text-xs text-coral">
+        [{stream.providerError.category}]{" "}
+        {hideMetrics
+          ? "Provider error (details hidden until reveal)"
+          : stream.providerError.message}
+      </p>
+    );
+  } else if (stream.status === "stopped") {
+    statusLine = (
+      <p className="m-0 font-mono text-[13px] text-muted">Stream stopped by user</p>
+    );
+  } else if (activeSnapshot?.status === "valid") {
+    statusLine = (
+      <p className="m-0 flex items-center gap-2 font-mono text-[13px] text-ok">
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ok" />
+        {viewedAttempt === 2 ? "Recovered on attempt 2" : "Attempt 1 valid"} · all 3
+        validation stages passed
+        {warnings.length > 0
+          ? ` (${warnings.length} unknown key warning${warnings.length > 1 ? "s" : ""})`
+          : ""}
+      </p>
+    );
+  } else if (errors.length > 0) {
+    statusLine = (
+      <p className="m-0 truncate border border-coral bg-ink px-3 py-2.5 font-mono text-xs text-coral">
+        Attempt {viewedAttempt} failed: {errors[0]!.path}: {errors[0]!.message}
+        {errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}
+      </p>
+    );
+  } else if (stream.status === "retrying_2" && stream.attempt1?.errors[0]) {
+    statusLine = (
+      <p className="m-0 truncate border border-coral bg-ink px-3 py-2.5 font-mono text-xs text-coral">
+        Attempt 1 failed: {stream.attempt1.errors[0].path}:{" "}
+        {stream.attempt1.errors[0].message}
+      </p>
+    );
+  } else if (stream.status === "idle") {
+    statusLine = (
+      <p className="m-0 font-mono text-[13px] text-muted">
+        Enter a prompt and press Duel! to start
+      </p>
+    );
+  }
+
+  const tickerText = rawJsonText.replace(/\s+/g, " ");
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-xs">
-      {/* Row 1: Layer replay scrubber (post-completion) & Attempt 1 <-> 2 diff toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {!isStreaming && displayedShapes.length > 1 ? (
-          <div className="flex flex-1 items-center gap-2 min-w-44">
-            <label
-              htmlFor={scrubberId}
-              className="shrink-0 font-medium text-slate-400"
-            >
-              Layers
-            </label>
-            <input
-              id={scrubberId}
-              type="range"
-              min={1}
-              max={displayedShapes.length}
-              value={Math.min(scrubCount, displayedShapes.length)}
-              onChange={(e) => onScrubChange(Number(e.target.value))}
-              className="h-1.5 w-full cursor-pointer"
-            />
-            <span className="shrink-0 font-mono text-slate-300 tabular-nums">
-              {Math.min(scrubCount, displayedShapes.length)}/{displayedShapes.length}
-            </span>
-          </div>
-        ) : (
-          <span className="font-mono text-slate-400">
-            {displayedShapes.length} shape{displayedShapes.length === 1 ? "" : "s"}
+    <>
+      {showLayers ? (
+        <div className="flex items-center gap-3">
+          <label htmlFor={scrubberId} className={LABEL_CLS}>
+            Layers
+          </label>
+          <input
+            id={scrubberId}
+            type="range"
+            min={1}
+            max={displayedShapes.length}
+            value={Math.min(scrubCount, displayedShapes.length)}
+            onChange={(e) => onScrubChange(Number(e.target.value))}
+            className={`h-11 min-w-0 flex-grow cursor-pointer ${CORNER_ACCENT[corner]}`}
+          />
+          <span className="font-mono text-[13px] tabular-nums">
+            {Math.min(scrubCount, displayedShapes.length)}/{displayedShapes.length}
           </span>
-        )}
-
-        {hasRetry ? (
-          <div
-            className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5"
-            role="group"
-            aria-label="Compare validation attempts"
-          >
-            <button
-              type="button"
-              onClick={() => onSelectAttempt(1)}
-              aria-pressed={viewedAttempt === 1}
-              className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                viewedAttempt === 1
-                  ? "bg-rose-500/20 text-rose-200"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="m-0 flex items-baseline gap-2.5">
+            <span
+              className={`font-display text-[40px] leading-none tabular-nums ${CORNER_TEXT[corner]}`}
             >
-              Attempt 1 (Failed)
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectAttempt(2)}
-              aria-pressed={viewedAttempt === 2}
-              className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                viewedAttempt === 2
-                  ? stream.status === "pass_attempt_2"
-                    ? "bg-emerald-500/20 text-emerald-200"
-                    : "bg-cyan-500/20 text-cyan-200"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {stream.status === "retrying_2"
-                ? "Attempt 2 (Live)"
-                : stream.status === "pass_attempt_2"
-                  ? "Attempt 2 (Healed)"
-                  : stream.status === "stopped"
-                    ? "Attempt 2 (Stopped)"
-                    : stream.status === "provider_error"
-                      ? "Attempt 2 (Error)"
-                      : "Attempt 2 (Failed)"}
-            </button>
-          </div>
-        ) : null}
-      </div>
-
-      {/* Row 2: Status pill + metrics (hidden in Blind Mode until reveal) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span
-          aria-live="polite"
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${badge.className}`}
-        >
-          {badge.pulsing ? (
-            <span className="h-1.5 w-1.5 rounded-full bg-current status-pulse" />
-          ) : null}
-          {badge.label}
-        </span>
-
-        {hideMetrics ? (
-          <span className="text-slate-500 italic">metrics hidden (Blind Mode)</span>
-        ) : activeSnapshot ? (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
-            <span>
-              TTFS{" "}
-              <strong className="text-slate-200">
-                {activeSnapshot.metrics.ttfsMs !== null
-                  ? `${activeSnapshot.metrics.ttfsMs}ms`
-                  : "—"}
-              </strong>
+              {displayedShapes.length}
             </span>
-            <span>
-              Total{" "}
-              <strong className="text-slate-200">
-                {stream.totalLatencyMs ?? activeSnapshot.metrics.latencyMs}ms
-              </strong>
+            <span className={LABEL_CLS}>
+              {isStreaming
+                ? "shapes so far"
+                : displayedShapes.length === 1
+                  ? "shape"
+                  : "shapes"}
             </span>
-            <span>{sumTokens(activeSnapshot)}</span>
-            <span>
-              Cost <strong className="text-slate-200">{formatCost(totalCost)}</strong>
-            </span>
-          </div>
-        ) : null}
-      </div>
-
-      {/* Row 3: Validation summary line */}
-      <div className="min-h-4 text-[11px]">
-        {stream.status === "provider_error" && stream.providerError ? (
-          <p className="text-rose-300">
-            &gt; [{stream.providerError.category}]{" "}
-            {hideMetrics
-              ? "Provider error (details hidden until reveal)"
-              : stream.providerError.message}
           </p>
-        ) : stream.status === "stopped" ? (
-          <p className="text-slate-400">&gt; Stream stopped by user</p>
-        ) : activeSnapshot?.status === "valid" ? (
-          <p className="text-emerald-300/90">
-            &gt; All 3 validation stages passed
-            {warnings.length > 0 ? ` (${warnings.length} unknown key warning${warnings.length > 1 ? "s" : ""})` : ""}
-          </p>
-        ) : errors.length > 0 ? (
-          <p className="truncate text-amber-300">
-            &gt; Attempt {viewedAttempt} failed: {errors[0]!.path}: {errors[0]!.message}
-            {errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}
-          </p>
-        ) : stream.status === "retrying_2" && stream.attempt1?.errors[0] ? (
-          <p className="truncate text-amber-300">
-            &gt; Attempt 1 failed: {stream.attempt1.errors[0].path}:{" "}
-            {stream.attempt1.errors[0].message}
-          </p>
-        ) : stream.status === "streaming_1" ? (
-          <p className="text-slate-400">&gt; Streaming shapes as JSON tokens arrive...</p>
-        ) : (
-          <p className="text-slate-500">&gt; Enter a prompt and press Duel! to start</p>
-        )}
-      </div>
+          {attemptToggle ?? metricsNote}
+        </div>
+      )}
 
-      {/* Live Token Stream Panel (auto-scrolling raw JSON) */}
-      {showLiveStream && stream.status !== "idle" ? (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-400">
-              {isViewingLiveAttempt ? (
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 status-pulse" />
-              ) : null}
-              Live JSON Stream (Attempt {viewedAttempt})
-            </span>
-            <span className="font-mono text-slate-500 tabular-nums">
-              {rawJsonText.length.toLocaleString()} chars
-            </span>
-          </div>
-          <pre
-            ref={streamPreRef}
-            onScroll={handleStreamScroll}
-            aria-label={`Live JSON stream for attempt ${viewedAttempt}`}
-            className="h-28 overflow-y-auto rounded border border-slate-800 bg-slate-950/90 p-2 font-mono text-[11px] leading-relaxed text-cyan-100/90 whitespace-pre-wrap break-all"
-          >
-            {rawJsonText ? (
-              <>
-                {rawJsonText}
+      {statusLine}
+
+      {stream.status !== "idle" ? (
+        consoleOpen ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`inline-flex items-center gap-2 ${LABEL_CLS}`}>
                 {isViewingLiveAttempt ? (
                   <span
                     aria-hidden="true"
-                    className="ml-0.5 inline-block h-3 w-1.5 align-middle bg-cyan-400 status-pulse"
+                    className={`status-pulse h-2 w-2 rounded-full ${CORNER_BG[corner]}`}
                   />
                 ) : null}
-              </>
-            ) : isViewingLiveAttempt ? (
-              <span className="text-slate-500 italic">
-                Thinking... waiting for first JSON token
+                Live JSON · attempt {viewedAttempt}
               </span>
-            ) : (
-              <span className="text-slate-500 italic">No tokens received</span>
-            )}
-          </pre>
-        </div>
+              <span className="flex items-center gap-3">
+                <span className="font-mono text-xs text-muted tabular-nums">
+                  {rawJsonText.length.toLocaleString()} chars
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConsoleOpen(false)}
+                  aria-expanded={true}
+                  className="min-h-11 cursor-pointer px-1 text-sm text-muted underline hover:text-paper"
+                >
+                  Collapse
+                </button>
+              </span>
+            </div>
+            <pre
+              ref={streamPreRef}
+              onScroll={handleStreamScroll}
+              aria-label={`Live JSON stream for attempt ${viewedAttempt}`}
+              className="m-0 h-32 overflow-y-auto border border-line bg-ink p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-paper"
+            >
+              {rawJsonText ? (
+                <>
+                  {rawJsonText}
+                  {isViewingLiveAttempt ? (
+                    <span
+                      aria-hidden="true"
+                      className={`status-pulse ml-0.5 inline-block h-3 w-1.5 align-middle ${CORNER_BG[corner]}`}
+                    />
+                  ) : null}
+                </>
+              ) : isViewingLiveAttempt ? (
+                <span className="text-muted italic">
+                  Thinking... waiting for first JSON token
+                </span>
+              ) : (
+                <span className="text-muted italic">No tokens received</span>
+              )}
+            </pre>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConsoleOpen(true)}
+            aria-expanded={false}
+            aria-label={`Expand live JSON console for attempt ${viewedAttempt}`}
+            title="Expand live JSON console"
+            className="flex min-h-11 w-full cursor-pointer justify-end overflow-hidden border border-line bg-ink px-3 py-2.5 text-left font-mono text-xs text-paper hover:border-line-strong"
+          >
+            <span className="shrink-0 whitespace-nowrap">
+              {tickerText
+                ? tickerText.length > TICKER_TAIL_CHARS
+                  ? `…${tickerText.slice(-TICKER_TAIL_CHARS)}`
+                  : tickerText
+                : isViewingLiveAttempt
+                  ? "Thinking... waiting for first JSON token"
+                  : "No tokens received"}
+            </span>
+          </button>
+        )
       ) : null}
 
-      {/* Row 4: Action buttons */}
-      <div className="flex items-center justify-between gap-2 pt-0.5">
-        <button
-          type="button"
-          onClick={() => setDrawerOpen((prev) => !prev)}
-          disabled={!rawJsonText && errors.length === 0 && displayedShapes.length === 0}
-          aria-expanded={drawerOpen}
-          className="rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {drawerOpen ? "Hide Inspector" : "Inspect JSON"}
-        </button>
-
-        <button
-          type="button"
-          onClick={handleExportSvg}
-          disabled={displayedShapes.length === 0}
-          className="rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Export SVG
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((prev) => !prev)}
+            disabled={!rawJsonText && errors.length === 0 && displayedShapes.length === 0}
+            aria-expanded={drawerOpen}
+            className={BUTTON_CLS}
+          >
+            {drawerOpen ? "Hide inspector" : "Inspect JSON"}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportSvg}
+            disabled={displayedShapes.length === 0}
+            className={BUTTON_CLS}
+          >
+            Export SVG
+          </button>
+        </div>
+        {showLayers ? (attemptToggle ?? metricsNote) : null}
       </div>
 
-      {/* Expandable JSON & Error Inspector drawer */}
       {drawerOpen ? (
-        <div className="space-y-3 border-t border-slate-800 pt-3">
+        <div className="flex flex-col gap-3 border-t border-line pt-3 text-xs">
           {errors.length > 0 ? (
-            <div className="space-y-1">
-              <p className="font-semibold uppercase tracking-wider text-rose-300 text-[10px]">
-                Validation Errors (Attempt {viewedAttempt})
+            <div className="flex flex-col gap-1">
+              <p className={`m-0 ${LABEL_CLS} text-coral`}>
+                Validation errors (attempt {viewedAttempt})
               </p>
-              <ul className="space-y-1">
+              <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {errors.map((err, i) => (
                   <li
                     key={`${err.path}-${i}`}
@@ -416,10 +370,10 @@ export function InspectorStrip({
                       err.shapeIndex !== undefined ? onHoverShape(err.shapeIndex) : undefined
                     }
                     onMouseLeave={() => onHoverShape(null)}
-                    className={`rounded border px-2 py-1 font-mono text-[11px] ${
+                    className={`border px-2 py-1 font-mono ${
                       err.shapeIndex !== undefined && highlightedIndex === err.shapeIndex
-                        ? "border-cyan-400 bg-cyan-950/60 text-cyan-100"
-                        : "border-rose-500/30 bg-rose-950/30 text-rose-200"
+                        ? "border-paper bg-line text-paper"
+                        : "border-coral/50 bg-ink text-coral"
                     }`}
                   >
                     <span className="font-semibold">[S{err.stage}] {err.path}:</span>{" "}
@@ -431,26 +385,20 @@ export function InspectorStrip({
           ) : null}
 
           {warnings.length > 0 ? (
-            <div className="space-y-1">
-              <p className="font-semibold uppercase tracking-wider text-amber-300 text-[10px]">
-                Warnings
-              </p>
-              <ul className="space-y-0.5 text-[11px] text-amber-200/90">
+            <div className="flex flex-col gap-1">
+              <p className={`m-0 ${LABEL_CLS} text-corner-a`}>Warnings</p>
+              <ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-corner-a">
                 {warnings.map((w, i) => (
-                  <li key={i} className="font-mono">
-                    • {w}
-                  </li>
+                  <li key={i}>• {w}</li>
                 ))}
               </ul>
             </div>
           ) : null}
 
           {displayedShapes.length > 0 ? (
-            <div className="space-y-1">
-              <p className="font-semibold uppercase tracking-wider text-slate-400 text-[10px]">
-                Shapes (hover to highlight on canvas)
-              </p>
-              <div className="max-h-36 overflow-y-auto rounded border border-slate-800 bg-slate-950/80 divide-y divide-slate-800/70">
+            <div className="flex flex-col gap-1">
+              <p className={`m-0 ${LABEL_CLS}`}>Shapes (hover to highlight on canvas)</p>
+              <div className="max-h-40 divide-y divide-line overflow-y-auto border border-line bg-ink">
                 {displayedShapes.map((entry) => {
                   const isHovered = highlightedIndex === entry.index;
                   const hasErr = errors.some((e) => e.shapeIndex === entry.index);
@@ -462,23 +410,23 @@ export function InspectorStrip({
                       onMouseLeave={() => onHoverShape(null)}
                       onFocus={() => onHoverShape(entry.index)}
                       onBlur={() => onHoverShape(null)}
-                      className={`flex items-center justify-between gap-2 px-2 py-1 font-mono text-[11px] cursor-pointer transition-colors focus:outline-none ${
+                      className={`flex cursor-pointer items-center justify-between gap-2 px-2 py-1 font-mono focus:outline-none ${
                         isHovered
-                          ? "bg-cyan-500/20 text-cyan-100"
+                          ? "bg-line text-paper"
                           : hasErr
-                            ? "bg-rose-500/10 text-rose-200"
-                            : "text-slate-300 hover:bg-slate-800/70"
+                            ? "bg-coral/10 text-coral"
+                            : "text-paper hover:bg-panel"
                       }`}
                     >
                       <span className="truncate">
-                        <span className="text-slate-500">#{entry.index}</span>{" "}
+                        <span className="text-muted">#{entry.index}</span>{" "}
                         <span className="font-semibold">{entry.shape.type}</span>
                         {entry.shape.label ? ` · ${entry.shape.label}` : ""}
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
                         {entry.shape.fill && entry.shape.fill !== "none" ? (
                           <span
-                            className="inline-block h-2.5 w-2.5 rounded-full border border-slate-600"
+                            className="inline-block h-2.5 w-2.5 rounded-full border border-line-strong"
                             style={{ backgroundColor: entry.shape.fill }}
                             title={`fill ${entry.shape.fill}`}
                           />
@@ -499,26 +447,24 @@ export function InspectorStrip({
           ) : null}
 
           {rawJsonText ? (
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
-                <p className="font-semibold uppercase tracking-wider text-slate-400 text-[10px]">
-                  Raw Output
-                </p>
+                <p className={`m-0 ${LABEL_CLS}`}>Raw output</p>
                 <button
                   type="button"
                   onClick={() => void handleCopyJson()}
-                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300"
+                  className="min-h-11 cursor-pointer px-1 font-semibold text-paper underline hover:text-white"
                 >
                   {copied ? "Copied!" : "Copy JSON"}
                 </button>
               </div>
-              <pre className="max-h-48 overflow-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-300 whitespace-pre-wrap break-all">
+              <pre className="m-0 max-h-48 overflow-auto border border-line bg-ink p-2 font-mono break-all whitespace-pre-wrap text-paper">
                 {rawJsonText}
               </pre>
             </div>
           ) : null}
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

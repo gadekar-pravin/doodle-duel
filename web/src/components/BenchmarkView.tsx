@@ -81,27 +81,27 @@ function formatOutcomeBadge(rec: BenchmarkTaskRecord): {
     case "pass_attempt_1":
       return {
         label: "Pass A1",
-        cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+        cls: "border-ok/50 bg-ok/10 text-ok",
       };
     case "pass_attempt_2":
       return {
         label: "Recovered A2",
-        cls: "border-teal-400/40 bg-teal-500/15 text-teal-200",
+        cls: "border-ok/50 bg-ok/10 text-ok",
       };
     case "failed":
       return {
         label: "Failed (2/2)",
-        cls: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+        cls: "border-coral/50 bg-coral/10 text-coral",
       };
     case "provider_error":
       return {
         label: `Error (${rec.providerError?.category ?? "provider"})`,
-        cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        cls: "border-corner-a/50 bg-corner-a/10 text-corner-a",
       };
     default:
       return {
         label: rec.finalOutcome,
-        cls: "border-slate-700 bg-slate-800 text-slate-300",
+        cls: "border-line-strong bg-line text-paper",
       };
   }
 }
@@ -271,7 +271,7 @@ export function BenchmarkView() {
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
+      <div className="border border-line bg-panel p-8 text-center text-sm text-muted">
         Loading saved benchmark runs...
       </div>
     );
@@ -281,7 +281,7 @@ export function BenchmarkView() {
     return (
       <div
         role="alert"
-        className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-6 text-sm text-rose-200"
+        className="border border-coral bg-panel p-6 text-sm text-coral"
       >
         Failed to load benchmarks: {error}
       </div>
@@ -290,21 +290,21 @@ export function BenchmarkView() {
 
   if (runs.length === 0) {
     return (
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">
+      <section className="border border-line bg-panel p-8 text-center space-y-3">
+        <p className="text-xs font-semibold uppercase tracking-[0.1em] font-mono text-corner-a">
           Baseline Benchmark Gallery
         </p>
-        <h2 className="text-xl font-bold text-slate-100">
+        <h2 className="font-display text-3xl font-normal uppercase tracking-[0.03em] text-paper">
           No Saved Benchmark Runs Found
         </h2>
-        <p className="mx-auto max-w-lg text-sm text-slate-400">
+        <p className="mx-auto max-w-lg text-sm text-muted">
           Run{" "}
-          <code className="rounded bg-slate-950 px-1.5 py-0.5 text-cyan-300">
+          <code className="bg-ink px-1.5 py-0.5 text-corner-a">
             npm run benchmark
           </code>{" "}
           in your terminal to execute all 12 baseline tasks across the
           configured models and save JSONL logs in{" "}
-          <code className="rounded bg-slate-950 px-1.5 py-0.5 text-slate-300">
+          <code className="bg-ink px-1.5 py-0.5 text-paper">
             benchmarks/results/
           </code>
           .
@@ -316,11 +316,11 @@ export function BenchmarkView() {
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <section className="flex flex-wrap items-center justify-between gap-3 border border-line bg-panel p-4">
         <div className="flex flex-wrap items-center gap-3">
           <label
             htmlFor="benchmark-run-select"
-            className="text-xs font-semibold uppercase tracking-wider text-slate-400"
+            className="text-xs font-semibold uppercase tracking-wider text-muted"
           >
             Saved Run
           </label>
@@ -328,7 +328,7 @@ export function BenchmarkView() {
             id="benchmark-run-select"
             value={selectedRunId ?? ""}
             onChange={(e) => setSelectedRunId(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
+            className="min-h-11 border border-line-strong bg-panel px-3 font-mono text-xs text-paper focus:border-paper focus:outline-none"
           >
             {runs.map((r) => (
               <option key={r.runId} value={r.runId}>
@@ -338,21 +338,21 @@ export function BenchmarkView() {
           </select>
 
           {detail ? (
-            <span className="text-xs text-slate-400">
-              prompt <span className="font-mono text-slate-300">{detail.meta.promptVersion}</span>{" "}
-              · mode <span className="font-mono text-slate-300">{detail.meta.jsonMode}</span>{" "}
+            <span className="text-xs text-muted">
+              prompt <span className="font-mono text-paper">{detail.meta.promptVersion}</span>{" "}
+              · mode <span className="font-mono text-paper">{detail.meta.jsonMode}</span>{" "}
               · max {detail.meta.maxOutputTokens} tok
             </span>
           ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-paper">
             <input
               type="checkbox"
               checked={blindScoring}
               onChange={(e) => setBlindScoring(e.target.checked)}
-              className="h-4 w-4 rounded"
+              className="h-4 w-4"
             />
             <span>Blind 0/1/2 Scoring Mode</span>
           </label>
@@ -361,7 +361,7 @@ export function BenchmarkView() {
             <button
               type="button"
               onClick={handleClearScores}
-              className="text-xs text-slate-400 underline underline-offset-2 hover:text-slate-200"
+              className="text-xs text-muted underline underline-offset-2 hover:text-paper"
             >
               Clear Scores ({totalScored}/{totalPossible})
             </button>
@@ -371,7 +371,7 @@ export function BenchmarkView() {
             type="button"
             onClick={() => void handleCopyMarkdown()}
             disabled={summaries.length === 0}
-            className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25 disabled:opacity-40"
+            className="border border-paper bg-paper px-4 min-h-11 font-display text-base uppercase tracking-[0.05em] text-ink cursor-pointer hover:bg-white disabled:opacity-40"
           >
             {copiedMd ? "Copied Markdown!" : "Copy Markdown Table"}
           </button>
@@ -380,12 +380,12 @@ export function BenchmarkView() {
 
       {/* Summary Metrics Table (hidden while Blind Scoring is active so identities don't spoil scoring) */}
       {!blindScoring && summaries.length > 0 ? (
-        <section className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-            <h2 className="text-sm font-bold text-slate-100">
+        <section className="overflow-hidden border border-line bg-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <h2 className="font-display text-xl font-normal uppercase tracking-[0.04em] text-paper">
               Baseline Metrics Summary
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-muted">
               Automated columns measure JSON/schema/constraint compliance; Blind
               Visual Avg is manual (0 = unrecognizable, 1 = partial, 2 = accurate).
             </p>
@@ -394,7 +394,7 @@ export function BenchmarkView() {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-line bg-ink text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-4 py-2.5">Model</th>
                   <th className="px-3 py-2.5">Validated Success</th>
                   <th className="px-3 py-2.5">Raw JSON (A1 / Final)</th>
@@ -406,24 +406,24 @@ export function BenchmarkView() {
                   <th className="px-3 py-2.5">Blind Visual (0–2)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/80 font-mono text-slate-200">
+              <tbody className="divide-y divide-line font-mono text-paper">
                 {summaries.map((s) => (
-                  <tr key={s.modelId} className="hover:bg-slate-800/30">
+                  <tr key={s.modelId} className="hover:bg-line">
                     <td className="px-4 py-3 font-sans">
-                      <div className="font-semibold text-white">
+                      <div className="font-semibold text-paper">
                         {s.displayName}
                       </div>
-                      <div className="font-mono text-[11px] text-slate-400">
+                      <div className="font-mono text-[11px] text-muted">
                         {s.modelName}
                       </div>
                     </td>
                     <td className="px-3 py-3">
-                      <span className="font-semibold text-emerald-300">
+                      <span className="font-semibold text-ok">
                         {s.validatedSuccessCount}/{s.completedTasks}
                       </span>{" "}
                       ({fmtPct(s.validatedSuccessRate)})
                       {s.providerErrors > 0 ? (
-                        <div className="text-[10px] text-amber-300">
+                        <div className="text-[10px] text-corner-a">
                           +{s.providerErrors} transport err
                         </div>
                       ) : null}
@@ -453,7 +453,7 @@ export function BenchmarkView() {
                           ? `$${s.totalCostUsd.toFixed(4)}`
                           : "n/a"}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-[10px] text-muted">
                         {s.totalTokens !== null
                           ? `${(s.totalTokens / 1000).toFixed(1)}k tok`
                           : "n/a"}
@@ -462,14 +462,14 @@ export function BenchmarkView() {
                     </td>
                     <td className="px-3 py-3">
                       {s.blindVisualAvg !== null ? (
-                        <span className="font-semibold text-cyan-300">
+                        <span className="font-semibold text-corner-a">
                           {s.blindVisualAvg.toFixed(2)}/2.0{" "}
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-muted">
                             ({s.blindVisualCount})
                           </span>
                         </span>
                       ) : (
-                        <span className="text-slate-500">—/2.0</span>
+                        <span className="text-muted">—/2.0</span>
                       )}
                     </td>
                   </tr>
@@ -479,7 +479,7 @@ export function BenchmarkView() {
           </div>
         </section>
       ) : blindScoring ? (
-        <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-4 py-3 text-xs text-cyan-200">
+        <div className="border border-corner-a/50 bg-panel px-4 py-3 text-xs text-corner-a">
           <strong>Blind Scoring Active:</strong> Left/right model order is
           shuffled per row and model identities/metrics are hidden. Score each
           drawing <strong>0</strong> (unrecognizable), <strong>1</strong>{" "}
@@ -510,22 +510,22 @@ export function BenchmarkView() {
           return (
             <article
               key={row.rowKey}
-              className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+              className="space-y-3 border border-line bg-panel p-4"
             >
               <header className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300">
+                  <span className="bg-line px-2 py-0.5 font-mono text-xs font-bold text-corner-a">
                     {row.taskId}
                   </span>
-                  <span className="rounded-full border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400">
+                  <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] text-muted">
                     {row.category}
                   </span>
-                  <h3 className="text-sm font-semibold text-slate-100">
+                  <h3 className="text-base font-semibold text-paper">
                     {row.prompt}
                   </h3>
                 </div>
                 {detail && detail.meta.runsPerTask > 1 ? (
-                  <span className="font-mono text-xs text-slate-500">
+                  <span className="font-mono text-xs text-muted">
                     Run #{row.runIndex}
                   </span>
                 ) : null}
@@ -546,7 +546,7 @@ export function BenchmarkView() {
                     return (
                       <div
                         key={modelId}
-                        className="flex items-center justify-center rounded-lg border border-dashed border-slate-800 p-6 text-xs text-slate-500"
+                        className="flex items-center justify-center border border-dashed border-line p-6 text-xs text-muted"
                       >
                         No result recorded
                       </div>
@@ -564,10 +564,10 @@ export function BenchmarkView() {
                   return (
                     <div
                       key={modelId}
-                      className="flex flex-col gap-2.5 rounded-lg border border-slate-800 bg-slate-950/50 p-3"
+                      className="flex flex-col gap-2.5 border border-line bg-ink p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-slate-200">
+                        <span className="font-semibold text-paper">
                           {blindScoring
                             ? slotLabel
                             : detail?.meta.models[modelId]?.displayName ?? modelId}
@@ -575,11 +575,11 @@ export function BenchmarkView() {
                         {!blindScoring ? (
                           <div className="flex items-center gap-2">
                             <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+                              className={`border px-2 py-0.5 font-mono text-[11px] font-semibold ${badge.cls}`}
                             >
                               {badge.label}
                             </span>
-                            <span className="font-mono text-[11px] text-slate-400">
+                            <span className="font-mono text-[11px] text-muted">
                               {rec.totalLatencyMs}ms
                               {rec.estimatedCostUsd !== null
                                 ? ` · $${rec.estimatedCostUsd.toFixed(4)}`
@@ -607,7 +607,7 @@ export function BenchmarkView() {
                       {!blindScoring &&
                       rec.finalOutcome === "failed" &&
                       rec.attempts.at(-1)?.errors[0] ? (
-                        <p className="truncate font-mono text-[11px] text-rose-300">
+                        <p className="truncate font-mono text-[11px] text-coral">
                           &gt; {rec.attempts.at(-1)!.errors[0]!.path}:{" "}
                           {rec.attempts.at(-1)!.errors[0]!.message}
                         </p>
@@ -615,7 +615,7 @@ export function BenchmarkView() {
 
                       {/* 0 / 1 / 2 Visual Quality Scorer */}
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-[11px] text-muted">
                           {blindScoring
                             ? "Blind visual score:"
                             : "Blind score (enable Blind Mode to edit):"}
@@ -650,10 +650,10 @@ export function BenchmarkView() {
                                   opt.val,
                                 )
                               }
-                              className={`h-6 w-8 rounded border font-mono text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                              className={`h-9 w-10 cursor-pointer border font-mono text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                                 currentScore === opt.val
-                                  ? "border-cyan-400 bg-cyan-500/25 text-cyan-200"
-                                  : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                                  ? "border-paper bg-paper text-ink"
+                                  : "border-line-strong bg-panel text-muted hover:border-paper hover:text-paper"
                               }`}
                             >
                               {opt.val}

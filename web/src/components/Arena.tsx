@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  getModelCatalogSpec,
   pickRandomDistinctPair,
   type ModelId,
   type PublicModelInfo,
@@ -16,55 +15,22 @@ import {
   type ModelStreamState,
   type PreviewShapeEntry,
 } from "../hooks/useDrawStream";
+import type { BlindVoteRecord, VoteChoice } from "../hooks/useVoteRecord";
+import {
+  CORNER_BG,
+  CORNER_BORDER,
+  computeTapeStats,
+  describeStatus,
+  formatCost,
+  isStreamActive,
+  isStreamDone,
+  type Corner,
+  type TapeStats,
+} from "./duel-status";
 import { InspectorStrip } from "./InspectorStrip";
 import { SvgCanvas } from "./SvgCanvas";
 
-const VOTES_STORAGE_KEY = "doodle-duel:blind-votes:v1";
-
-type VoteChoice = ModelId | "tie";
 type MatchupMode = "random" | "manual";
-
-interface BlindVoteRecord {
-  duelId: string;
-  prompt: string;
-  mode: GameMode;
-  winner: VoteChoice;
-  participants?: [ModelId, ModelId];
-  votedAt: string;
-}
-
-function loadVotes(): BlindVoteRecord[] {
-  try {
-    const raw = localStorage.getItem(VOTES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as BlindVoteRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveVotes(votes: BlindVoteRecord[]): void {
-  try {
-    localStorage.setItem(VOTES_STORAGE_KEY, JSON.stringify(votes));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function isStreamActive(status: ModelStreamState["status"]): boolean {
-  return status === "streaming_1" || status === "retrying_2";
-}
-
-function isStreamDone(status: ModelStreamState["status"]): boolean {
-  return (
-    status === "pass_attempt_1" ||
-    status === "pass_attempt_2" ||
-    status === "failed" ||
-    status === "provider_error" ||
-    status === "stopped"
-  );
-}
 
 interface SlotViewState {
   viewedAttempt: 1 | 2;
@@ -78,11 +44,83 @@ const DEFAULT_SLOT_VIEW: SlotViewState = {
   hoveredIndex: null,
 };
 
-interface ArenaProps {
-  models: readonly PublicModelInfo[];
+const MODES = [
+  { id: "free_draw", label: "Free Draw" },
+  { id: "ten_shapes", label: "10 Shapes" },
+  { id: "palette_lock", label: "Palette Lock" },
+] as const;
+
+const LABEL_CLS =
+  "font-mono text-xs uppercase tracking-[0.08em] text-muted";
+
+function segmentCls(active: boolean): string {
+  return `min-h-11 cursor-pointer border px-3.5 ${
+    active
+      ? "border-paper bg-paper font-bold text-ink"
+      : "border-line-strong bg-transparent font-semibold text-paper hover:border-paper"
+  }`;
 }
 
-export function Arena({ models }: ArenaProps) {
+const SELECT_CLS =
+  "min-h-11 border border-line-strong bg-panel px-3 text-paper focus:border-paper focus:outline-none disabled:opacity-40";
+
+function VsMark({ size }: { size: "lg" | "md" }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`flex -skew-x-[8deg] justify-center font-display leading-[0.9] ${
+        size === "lg" ? "text-[120px]" : "text-[96px]"
+      }`}
+    >
+      <span className="text-corner-a">V</span>
+      <span className="text-corner-b">S</span>
+    </div>
+  );
+}
+
+const TAPE_ROWS: { label: string; format: (s: TapeStats) => string }[] = [
+  { label: "TTFS", format: (s) => (s.ttfsMs !== null ? `${s.ttfsMs} ms` : "—") },
+  { label: "Total", format: (s) => (s.totalMs !== null ? `${s.totalMs} ms` : "—") },
+  { label: "Attempts", format: (s) => (s.attempts !== null ? `${s.attempts}` : "—") },
+  { label: "Shapes", format: (s) => (s.shapes !== null ? `${s.shapes}` : "—") },
+  { label: "Tokens in", format: (s) => (s.tokensIn !== null ? `${s.tokensIn}` : "—") },
+  { label: "Tokens out", format: (s) => (s.tokensOut !== null ? `${s.tokensOut}` : "—") },
+  { label: "tok/s", format: (s) => (s.tokensPerSec !== null ? `${s.tokensPerSec}` : "—") },
+  { label: "Cost", format: (s) => formatCost(s.costUsd) },
+];
+
+function TaleOfTheTape({ stats }: { stats: [TapeStats, TapeStats] }) {
+  return (
+    <div>
+      <h2 className="mb-2.5 text-center font-display text-2xl font-normal uppercase tracking-[0.05em]">
+        Tale of the tape
+      </h2>
+      <dl className="border-b border-line-strong">
+        {TAPE_ROWS.map((row) => (
+          <div
+            key={row.label}
+            className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 border-t border-line-strong py-3"
+          >
+            <dd className="m-0 font-mono text-[15px] font-semibold text-corner-a tabular-nums">
+              {row.format(stats[0])}
+            </dd>
+            <dt className={LABEL_CLS}>{row.label}</dt>
+            <dd className="m-0 text-right font-mono text-[15px] font-semibold text-corner-b tabular-nums">
+              {row.format(stats[1])}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+interface ArenaProps {
+  models: readonly PublicModelInfo[];
+  onRecordVote: (record: BlindVoteRecord) => void;
+}
+
+export function Arena({ models, onRecordVote }: ArenaProps) {
   const enabledModels = useMemo(
     () => models.filter((m) => m.configured),
     [models],
@@ -92,7 +130,7 @@ export function Arena({ models }: ArenaProps) {
   const [mode, setMode] = useState<GameMode>("free_draw");
   const [paletteId, setPaletteId] = useState<string>(PALETTES[0]!.id);
   const [blindMode, setBlindMode] = useState<boolean>(true);
-  const [showLiveStream, setShowLiveStream] = useState<boolean>(true);
+  const [showLiveStream, setShowLiveStream] = useState<boolean>(false);
   const [matchupMode, setMatchupMode] = useState<MatchupMode>("random");
   const [manualModelA, setManualModelA] = useState<ModelId>(
     models[0]?.id ?? "gemini-3.8-flash",
@@ -105,12 +143,12 @@ export function Arena({ models }: ArenaProps) {
   const [duelId, setDuelId] = useState<string | null>(null);
   const [activePrompt, setActivePrompt] = useState<string>("");
   const [activeMode, setActiveMode] = useState<GameMode>("free_draw");
+  const [activePaletteId, setActivePaletteId] = useState<string>(PALETTES[0]!.id);
   const [activePair, setActivePair] = useState<[PublicModelInfo, PublicModelInfo]>(
     () => [models[0]!, models[2] ?? models[1] ?? models[0]!],
   );
   const [revealed, setRevealed] = useState<boolean>(false);
   const [currentDuelVote, setCurrentDuelVote] = useState<VoteChoice | null>(null);
-  const [votes, setVotes] = useState<BlindVoteRecord[]>(() => loadVotes());
 
   const [slotViews, setSlotViews] = useState<[SlotViewState, SlotViewState]>([
     DEFAULT_SLOT_VIEW,
@@ -166,9 +204,13 @@ export function Arena({ models }: ArenaProps) {
     }
   }, [slotBStream.state.currentAttempt, slotBStream.state.attempt2]);
 
-  const activeConstraints = useMemo(
-    () => resolveConstraintsForMode(mode, paletteId),
-    [mode, paletteId],
+  // Rules shown in the center column follow the running duel, else the current selection
+  const rulesConstraints = useMemo(
+    () =>
+      duelId !== null
+        ? resolveConstraintsForMode(activeMode, activePaletteId)
+        : resolveConstraintsForMode(mode, paletteId),
+    [duelId, activeMode, activePaletteId, mode, paletteId],
   );
 
   const anyStreaming =
@@ -180,6 +222,7 @@ export function Arena({ models }: ArenaProps) {
     isStreamDone(slotBStream.state.status);
 
   const hideIdentities = blindMode && !revealed && duelId !== null;
+  const awaitingVote = hideIdentities && bothDone && currentDuelVote === null;
 
   const startDuel = (targetPrompt: string) => {
     const trimmed = targetPrompt.trim();
@@ -202,6 +245,7 @@ export function Arena({ models }: ArenaProps) {
     setDuelId(nextDuelId);
     setActivePrompt(trimmed);
     setActiveMode(mode);
+    setActivePaletteId(paletteId);
     setActivePair(pair);
     setRevealed(!blindMode);
     setCurrentDuelVote(null);
@@ -235,24 +279,16 @@ export function Arena({ models }: ArenaProps) {
 
   const handleVote = (winner: VoteChoice) => {
     if (!duelId || currentDuelVote !== null) return;
-    const record: BlindVoteRecord = {
+    onRecordVote({
       duelId,
       prompt: activePrompt,
       mode: activeMode,
       winner,
       participants: [activePair[0].id, activePair[1].id],
       votedAt: new Date().toISOString(),
-    };
-    const nextVotes = [record, ...votes];
-    setVotes(nextVotes);
-    saveVotes(nextVotes);
+    });
     setCurrentDuelVote(winner);
     setRevealed(true);
-  };
-
-  const handleClearVotes = () => {
-    setVotes([]);
-    saveVotes([]);
   };
 
   const handleSelectManualA = (nextId: ModelId) => {
@@ -269,29 +305,6 @@ export function Arena({ models }: ArenaProps) {
     setManualModelB(nextId);
   };
 
-  const tally = useMemo(() => {
-    const byModel = new Map<string, number>();
-    let ties = 0;
-    for (const v of votes) {
-      if (v.winner === "tie") {
-        ties++;
-      } else {
-        byModel.set(v.winner, (byModel.get(v.winner) ?? 0) + 1);
-      }
-    }
-    const items = [...byModel.entries()]
-      .map(([id, wins]) => ({
-        id,
-        label:
-          models.find((m) => m.id === id)?.displayName ??
-          getModelCatalogSpec(id)?.displayName ??
-          id,
-        wins,
-      }))
-      .sort((a, b) => b.wins - a.wins);
-    return { items, ties };
-  }, [votes, models]);
-
   const updateSlotView = (slotIdx: 0 | 1, patch: Partial<SlotViewState>) => {
     setSlotViews((prev) =>
       slotIdx === 0
@@ -300,228 +313,48 @@ export function Arena({ models }: ArenaProps) {
     );
   };
 
+  const slotLetter = (idx: 0 | 1) => (idx === 0 ? "A" : "B");
+
+  let kicker: string;
+  if (duelId === null) {
+    kicker = "Next bout · pick a prompt and press Duel!";
+  } else if (anyStreaming) {
+    kicker = "Live · now drawing";
+  } else if (awaitingVote) {
+    kicker = "Both drawings are in · cast your vote";
+  } else if (currentDuelVote === "tie") {
+    kicker = "Decision · you called it a tie";
+  } else if (currentDuelVote !== null) {
+    const winnerIdx = activePair[0].id === currentDuelVote ? 0 : 1;
+    kicker = `Decision · you voted Model ${slotLetter(winnerIdx)}`;
+  } else if (bothDone) {
+    kicker = blindMode ? "Revealed · no vote cast" : "Final · both drawings are in";
+  } else {
+    kicker = "Bout stopped";
+  }
+
+  const showTape = duelId !== null && !hideIdentities;
+  const tapeStats: [TapeStats, TapeStats] = [
+    computeTapeStats(slotAStream.state, activePair[0].id),
+    computeTapeStats(slotBStream.state, activePair[1].id),
+  ];
+  const centerColumn = (
+    <CenterColumn
+      key="center"
+      awaitingVote={awaitingVote}
+      showTape={showTape}
+      tapeStats={tapeStats}
+      rulesConstraints={rulesConstraints}
+      onTie={() => handleVote("tie")}
+      onReveal={() => setRevealed(true)}
+    />
+  );
+
   return (
-    <div className="space-y-5">
-      {/* Control Panel */}
-      <section className="space-y-3.5 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        {/* Mode pills + Blind Mode toggle + Scoreboard */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Mode
-            </span>
-            {(
-              [
-                { id: "free_draw", label: "Free Draw" },
-                { id: "ten_shapes", label: "10 Shapes" },
-                { id: "palette_lock", label: "Palette Lock" },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                aria-pressed={mode === m.id}
-                onClick={() => setMode(m.id)}
-                className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
-                  mode === m.id
-                    ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
-                    : "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600 hover:text-white"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
-              <input
-                type="checkbox"
-                checked={showLiveStream}
-                onChange={(e) => setShowLiveStream(e.target.checked)}
-                className="h-4 w-4 rounded"
-              />
-              <span>Live Stream</span>
-            </label>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
-              <input
-                type="checkbox"
-                checked={blindMode}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setBlindMode(next);
-                  if (!next) setRevealed(true);
-                }}
-                className="h-4 w-4 rounded"
-              />
-              <span>Blind Mode</span>
-            </label>
-
-            {votes.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-[11px] text-slate-300">
-                {tally.items.map((item, idx) => (
-                  <span key={item.id} className="inline-flex items-center gap-1.5">
-                    {idx > 0 ? <span className="text-slate-600">·</span> : null}
-                    <span className="font-semibold text-cyan-300">
-                      {item.label} {item.wins}
-                    </span>
-                  </span>
-                ))}
-                {tally.ties > 0 ? (
-                  <>
-                    {tally.items.length > 0 ? (
-                      <span className="text-slate-600">·</span>
-                    ) : null}
-                    <span className="text-slate-400">Ties {tally.ties}</span>
-                  </>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={handleClearVotes}
-                  className="ml-1 text-slate-500 hover:text-slate-300"
-                  title="Clear saved blind votes"
-                >
-                  Clear
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Matchup selector: Random 2 distinct models vs Manual pick */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Roster
-          </span>
-          <button
-            type="button"
-            aria-pressed={matchupMode === "random"}
-            onClick={() => setMatchupMode("random")}
-            className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
-              matchupMode === "random"
-                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200"
-                : "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-            }`}
-          >
-            Random 2 Models ({enabledModels.length} pool)
-          </button>
-          <button
-            type="button"
-            aria-pressed={matchupMode === "manual"}
-            onClick={() => setMatchupMode("manual")}
-            className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
-              matchupMode === "manual"
-                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200"
-                : "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-            }`}
-          >
-            Pick Models
-          </button>
-
-          {matchupMode === "random" ? (
-            <span className="text-[11px] text-slate-400">
-              Picks any 2 distinct models from{" "}
-              {enabledModels.length > 0
-                ? enabledModels.map((m) => m.displayName).join(", ")
-                : models.map((m) => m.displayName).join(", ")}
-            </span>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label htmlFor="manual-model-a" className="sr-only">
-                Model A
-              </label>
-              <select
-                id="manual-model-a"
-                value={manualModelA}
-                onChange={(e) => handleSelectManualA(e.target.value as ModelId)}
-                disabled={!canDuel}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
-              >
-                {enabledModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.modelName})
-                  </option>
-                ))}
-              </select>
-              <span className="text-slate-500 font-semibold">vs</span>
-              <label htmlFor="manual-model-b" className="sr-only">
-                Model B
-              </label>
-              <select
-                id="manual-model-b"
-                value={manualModelB}
-                onChange={(e) => handleSelectManualB(e.target.value as ModelId)}
-                disabled={!canDuel}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
-              >
-                {enabledModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.modelName})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
-
-        {/* Palette selector when Palette Lock is active */}
-        {mode === "palette_lock" ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Palette
-            </span>
-            {PALETTES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                aria-pressed={paletteId === p.id}
-                onClick={() => setPaletteId(p.id)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  paletteId === p.id
-                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                    : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
-                }`}
-              >
-                <span>{p.name}</span>
-                <span className="inline-flex items-center gap-0.5">
-                  {p.colors.map((hex) => (
-                    <span
-                      key={hex}
-                      className="h-3 w-3 rounded-full border border-slate-700"
-                      style={{ backgroundColor: hex }}
-                      title={hex}
-                    />
-                  ))}
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {/* 4 Preset Prompt Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Presets
-          </span>
-          {PRESET_PROMPTS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => setPrompt(preset.prompt)}
-              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                prompt === preset.prompt
-                  ? "border-slate-500 bg-slate-800 text-white"
-                  : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
-              }`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Prompt Input Form */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
+    <div>
+      {/* Duel setup */}
+      <section aria-label="Duel setup" className="flex flex-col gap-3.5">
+        <form onSubmit={handleSubmit} className="flex flex-wrap gap-2.5">
           <label htmlFor="duel-prompt" className="sr-only">
             Drawing prompt
           </label>
@@ -532,65 +365,213 @@ export function Arena({ models }: ArenaProps) {
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="Describe a scene to draw in vector JSON..."
             maxLength={500}
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+            className="h-14 min-w-0 flex-[1_1_320px] border border-line-strong bg-panel px-[18px] text-lg font-medium text-paper placeholder:text-muted focus:border-paper focus:outline-none"
           />
-          <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            disabled={!prompt.trim() || !canDuel}
+            className={`h-14 cursor-pointer bg-paper font-display text-xl uppercase tracking-[0.05em] text-ink hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 ${
+              anyStreaming ? "px-7" : "px-9"
+            }`}
+          >
+            {anyStreaming ? "Restart duel" : "Duel!"}
+          </button>
+          {anyStreaming ? (
             <button
-              type="submit"
-              disabled={!prompt.trim() || !canDuel}
-              className="w-full sm:w-auto rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+              type="button"
+              onClick={handleCancel}
+              className="h-14 cursor-pointer border border-coral bg-transparent px-[22px] font-display text-xl uppercase tracking-[0.05em] text-coral hover:bg-coral/10"
             >
-              {anyStreaming ? "Restart Duel" : "Duel!"}
+              Stop
             </button>
-            {anyStreaming ? (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-sm font-semibold text-rose-200 transition-colors hover:bg-rose-500/25"
-              >
-                Stop
-              </button>
-            ) : null}
-          </div>
+          ) : null}
         </form>
 
-        {/* Active Rules Strip */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-          <span className="font-semibold text-slate-300">Active Rules:</span>
-          <span>
-            {activeConstraints.minShapes}–{activeConstraints.maxShapes} shapes
-          </span>
-          <span className="text-slate-600">|</span>
-          <span>viewBox 400×400</span>
-          <span className="text-slate-600">|</span>
-          <span>3-stage validator + max 1 retry</span>
-          {activeConstraints.allowedPalette ? (
-            <>
-              <span className="text-slate-600">|</span>
-              <span className="inline-flex items-center gap-1.5">
-                Palette Lock:
-                {activeConstraints.allowedPalette.map((hex) => (
-                  <span
-                    key={hex}
-                    className="inline-flex items-center gap-1 rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
-                  >
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border border-slate-700"
-                      style={{ backgroundColor: hex }}
-                    />
-                    {hex}
-                  </span>
-                ))}
-              </span>
-            </>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-x-7 gap-y-2.5">
+          <div className="flex items-center gap-2.5">
+            <span className={LABEL_CLS}>Mode</span>
+            <div role="group" aria-label="Game mode" className="flex">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={mode === m.id}
+                  onClick={() => setMode(m.id)}
+                  className={segmentCls(mode === m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className={LABEL_CLS}>Roster</span>
+            <div role="group" aria-label="Matchup" className="flex">
+              <button
+                type="button"
+                aria-pressed={matchupMode === "random"}
+                onClick={() => setMatchupMode("random")}
+                className={segmentCls(matchupMode === "random")}
+              >
+                Random 2 of {enabledModels.length || models.length}
+              </button>
+              <button
+                type="button"
+                aria-pressed={matchupMode === "manual"}
+                onClick={() => setMatchupMode("manual")}
+                className={segmentCls(matchupMode === "manual")}
+              >
+                Pick models
+              </button>
+            </div>
+          </div>
+
+          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-semibold">
+            <input
+              type="checkbox"
+              checked={blindMode}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setBlindMode(next);
+                if (!next) setRevealed(true);
+              }}
+              className="h-[18px] w-[18px] accent-paper"
+            />
+            Blind mode
+          </label>
+
+          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-semibold">
+            <input
+              type="checkbox"
+              checked={showLiveStream}
+              onChange={(e) => setShowLiveStream(e.target.checked)}
+              className="h-[18px] w-[18px] accent-paper"
+            />
+            Live JSON console
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={LABEL_CLS}>Presets</span>
+            {PRESET_PROMPTS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={prompt === preset.prompt}
+                onClick={() => setPrompt(preset.prompt)}
+                className={`min-h-11 cursor-pointer rounded-[22px] border px-3.5 text-paper ${
+                  prompt === preset.prompt
+                    ? "border-paper bg-line"
+                    : "border-line-strong bg-transparent hover:border-paper"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {mode === "palette_lock" || matchupMode === "manual" ? (
+          <div className="flex flex-wrap items-center gap-x-7 gap-y-2.5">
+            {mode === "palette_lock" ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className={LABEL_CLS}>Palette</span>
+                <div role="group" aria-label="Locked palette" className="flex flex-wrap">
+                  {PALETTES.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={paletteId === p.id}
+                      onClick={() => setPaletteId(p.id)}
+                      className={`${segmentCls(paletteId === p.id)} inline-flex items-center gap-2`}
+                    >
+                      {p.name}
+                      <span aria-hidden="true" className="inline-flex gap-0.5">
+                        {p.colors.map((hex) => (
+                          <span
+                            key={hex}
+                            className="h-3 w-3 border border-line-strong"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {matchupMode === "manual" ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label htmlFor="manual-model-a" className={LABEL_CLS}>
+                  Corner A
+                </label>
+                <select
+                  id="manual-model-a"
+                  value={manualModelA}
+                  onChange={(e) => handleSelectManualA(e.target.value as ModelId)}
+                  disabled={!canDuel}
+                  className={SELECT_CLS}
+                >
+                  {enabledModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName} ({m.modelName})
+                    </option>
+                  ))}
+                </select>
+                <span aria-hidden="true" className="font-display text-xl">
+                  <span className="text-corner-a">V</span>
+                  <span className="text-corner-b">S</span>
+                </span>
+                <label htmlFor="manual-model-b" className={LABEL_CLS}>
+                  Corner B
+                </label>
+                <select
+                  id="manual-model-b"
+                  value={manualModelB}
+                  onChange={(e) => handleSelectManualB(e.target.value as ModelId)}
+                  disabled={!canDuel}
+                  className={SELECT_CLS}
+                >
+                  {enabledModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName} ({m.modelName})
+                    </option>
+                  ))}
+                </select>
+                {blindMode ? (
+                  <span className="text-sm text-muted">
+                    Blind mode shuffles which corner each model takes.
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
-      {/* Dual-Canvas Arena Grid */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {([0, 1] as const).map((slotIdx) => {
-          const slotLetter = slotIdx === 0 ? "A" : "B";
+      {/* Bout headline */}
+      <div className="mt-[30px] mb-5 flex flex-col gap-2">
+        <p className="m-0 flex items-center gap-2.5 font-mono text-xs uppercase tracking-[0.1em] text-muted">
+          {anyStreaming ? (
+            <span
+              aria-hidden="true"
+              className="status-pulse h-2 w-2 rounded-full bg-coral"
+            />
+          ) : null}
+          {kicker}
+        </p>
+        <h1 className="m-0 font-display text-[clamp(34px,5vw,64px)] leading-[1.02] font-normal tracking-[0.01em] text-balance uppercase">
+          {activePrompt || prompt || "Untitled bout"}
+        </h1>
+      </div>
+
+      {/* Arena */}
+      <section aria-label="Arena" className="flex flex-wrap items-stretch gap-6">
+        {([0, "center", 1] as const).map((slotIdx) => {
+          if (slotIdx === "center") return centerColumn;
+          const letter = slotLetter(slotIdx);
+          const corner: Corner = slotIdx === 0 ? "a" : "b";
           const modelInfo = activePair[slotIdx];
           const stream = slotStreams[slotIdx];
           const view = slotViews[slotIdx];
@@ -633,152 +614,218 @@ export function Arena({ models }: ArenaProps) {
 
           const isIdleRandom = duelId === null && matchupMode === "random";
           const headerTitle = hideIdentities
-            ? `Model ${slotLetter} (Hidden)`
+            ? `Model ${letter}`
             : isIdleRandom
-              ? `Model ${slotLetter} (Random on Duel)`
+              ? `Model ${letter}`
               : modelInfo.displayName;
           const headerSub = hideIdentities
-            ? "Blind Arena"
+            ? "identity hidden"
             : isIdleRandom
-              ? `Drawn from ${enabledModels.length || models.length} models`
+              ? `random pick on Duel!`
               : modelInfo.modelName;
           const isWinner = revealed && currentDuelVote === modelInfo.id;
+          const chip = describeStatus(stream.status, corner);
 
           return (
             <article
-              key={`slot-${slotLetter}`}
-              className={`flex flex-col gap-3 rounded-xl border p-4 transition-colors ${
-                isWinner
-                  ? "border-emerald-500/60 bg-slate-900/90"
-                  : "border-slate-800 bg-slate-900/60"
+              key={`slot-${letter}`}
+              className={`flex min-w-0 flex-[4_1_420px] flex-col bg-panel ${
+                isWinner ? `border-[3px] ${CORNER_BORDER[corner]}` : "border border-line"
               }`}
             >
-              <header className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${
-                      slotLetter === "A"
-                        ? "bg-cyan-500/20 text-cyan-300"
-                        : "bg-fuchsia-500/20 text-fuchsia-300"
-                    }`}
-                  >
-                    {slotLetter}
+              <header
+                className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 text-ink ${CORNER_BG[corner]}`}
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <span aria-hidden="true" className="font-display text-[56px] leading-none">
+                    {letter}
                   </span>
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-100">
+                  <div className="min-w-0">
+                    <h2 className="m-0 font-display text-[22px] font-normal tracking-[0.04em] uppercase">
                       {headerTitle}
-                      {isWinner ? (
-                        <span className="ml-2 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                          Voted Winner
-                        </span>
-                      ) : null}
                     </h2>
-                    <p className="font-mono text-[11px] text-slate-400">
-                      {headerSub}
-                    </p>
+                    <p className="m-0 font-mono text-xs">{headerSub}</p>
                   </div>
                 </div>
-
-                {displayedBackground ? (
-                  <span className="inline-flex items-center gap-1.5 rounded border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-400">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border border-slate-700"
-                      style={{ backgroundColor: displayedBackground }}
-                    />
-                    {displayedBackground}
+                {isWinner ? (
+                  <span className="inline-flex -rotate-3 items-center bg-ink px-3.5 py-2 font-display text-lg tracking-[0.08em] uppercase text-paper">
+                    <span className={corner === "a" ? "text-corner-a" : "text-corner-b"}>
+                      Voted winner
+                    </span>
                   </span>
-                ) : null}
+                ) : (
+                  <span
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 bg-ink px-3 py-2 font-mono text-xs text-paper"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full ${chip.dot} ${chip.pulsing ? "status-pulse" : ""}`}
+                    />
+                    {chip.label}
+                  </span>
+                )}
               </header>
 
-              <SvgCanvas
-                shapes={displayedShapes}
-                background={displayedBackground}
-                title={displayedTitle}
-                visibleCount={effectiveScrubCount}
-                errorShapeIndices={errorShapeIndices}
-                highlightedIndex={view.hoveredIndex}
-                onHoverShape={(idx) =>
-                  updateSlotView(slotIdx, { hoveredIndex: idx })
-                }
-                animatePopIn={isStreaming}
-                emptyLabel={
-                  stream.status === "streaming_1"
-                    ? "Thinking & streaming shapes..."
-                    : stream.status === "retrying_2"
-                      ? "Retrying with validation feedback..."
-                      : stream.status === "provider_error"
-                        ? "Provider error"
-                        : "Press Duel! to start"
-                }
-              />
+              <div className="px-5 pt-5">
+                <SvgCanvas
+                  shapes={displayedShapes}
+                  background={displayedBackground}
+                  title={displayedTitle}
+                  visibleCount={effectiveScrubCount}
+                  errorShapeIndices={errorShapeIndices}
+                  highlightedIndex={view.hoveredIndex}
+                  onHoverShape={(idx) =>
+                    updateSlotView(slotIdx, { hoveredIndex: idx })
+                  }
+                  animatePopIn={isStreaming}
+                  emptyLabel={
+                    stream.status === "streaming_1"
+                      ? "Thinking & streaming shapes..."
+                      : stream.status === "retrying_2"
+                        ? "Retrying with validation feedback..."
+                        : stream.status === "provider_error"
+                          ? "Provider error"
+                          : "Press Duel! to start"
+                  }
+                />
+              </div>
 
-              <InspectorStrip
-                key={`${duelId ?? "idle"}-${slotLetter}-${modelInfo.id}`}
-                stream={stream}
-                viewedAttempt={view.viewedAttempt}
-                onSelectAttempt={(attempt) =>
-                  updateSlotView(slotIdx, {
-                    viewedAttempt: attempt,
-                    scrubCount: null,
-                  })
-                }
-                displayedShapes={displayedShapes}
-                displayedBackground={displayedBackground}
-                displayedTitle={displayedTitle}
-                scrubCount={effectiveScrubCount}
-                onScrubChange={(count) =>
-                  updateSlotView(slotIdx, { scrubCount: count })
-                }
-                highlightedIndex={view.hoveredIndex}
-                onHoverShape={(idx) =>
-                  updateSlotView(slotIdx, { hoveredIndex: idx })
-                }
-                hideMetrics={hideIdentities}
-                showLiveStream={showLiveStream}
-                exportBaseName={
-                  hideIdentities
-                    ? `model-${slotLetter.toLowerCase()}`
-                    : modelInfo.id
-                }
-              />
+              <div className="flex flex-grow flex-col gap-3.5 px-5 pt-4 pb-5">
+                <InspectorStrip
+                  key={`${duelId ?? "idle"}-${letter}-${modelInfo.id}`}
+                  corner={corner}
+                  stream={stream}
+                  viewedAttempt={view.viewedAttempt}
+                  onSelectAttempt={(attempt) =>
+                    updateSlotView(slotIdx, {
+                      viewedAttempt: attempt,
+                      scrubCount: null,
+                    })
+                  }
+                  displayedShapes={displayedShapes}
+                  displayedBackground={displayedBackground}
+                  displayedTitle={displayedTitle}
+                  scrubCount={effectiveScrubCount}
+                  onScrubChange={(count) =>
+                    updateSlotView(slotIdx, { scrubCount: count })
+                  }
+                  highlightedIndex={view.hoveredIndex}
+                  onHoverShape={(idx) =>
+                    updateSlotView(slotIdx, { hoveredIndex: idx })
+                  }
+                  hideMetrics={hideIdentities}
+                  showLiveStream={showLiveStream}
+                  exportBaseName={
+                    hideIdentities
+                      ? `model-${letter.toLowerCase()}`
+                      : modelInfo.id
+                  }
+                />
 
-              {/* Blind Mode Vote Button per card */}
-              {hideIdentities && bothDone ? (
-                <button
-                  type="button"
-                  onClick={() => handleVote(modelInfo.id)}
-                  className="w-full rounded-lg border border-cyan-500/40 bg-cyan-500/15 py-2 text-xs font-bold text-cyan-200 transition-colors hover:bg-cyan-500/25"
-                >
-                  Vote Model {slotLetter}
-                </button>
-              ) : null}
+                {awaitingVote ? (
+                  <button
+                    type="button"
+                    onClick={() => handleVote(modelInfo.id)}
+                    className={`mt-auto flex min-h-[72px] cursor-pointer items-center justify-center font-display text-[32px] tracking-[0.05em] uppercase text-ink hover:brightness-110 ${CORNER_BG[corner]}`}
+                  >
+                    Vote {letter}
+                  </button>
+                ) : null}
+              </div>
             </article>
           );
         })}
       </section>
-
-      {/* Blind Mode Tie / Reveal Action Bar */}
-      {hideIdentities && bothDone ? (
-        <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-          <span className="text-xs text-slate-300">
-            Vote to reveal which 2 models drew these &amp; show live metrics:
-          </span>
-          <button
-            type="button"
-            onClick={() => handleVote("tie")}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700"
-          >
-            It&apos;s a Tie
-          </button>
-          <button
-            type="button"
-            onClick={() => setRevealed(true)}
-            className="text-xs font-medium text-slate-400 underline underline-offset-2 hover:text-slate-200"
-          >
-            Reveal without voting
-          </button>
-        </div>
-      ) : null}
     </div>
+  );
+}
+
+function CenterColumn({
+  awaitingVote,
+  showTape,
+  tapeStats,
+  rulesConstraints,
+  onTie,
+  onReveal,
+}: {
+  awaitingVote: boolean;
+  showTape: boolean;
+  tapeStats: [TapeStats, TapeStats];
+  rulesConstraints: ReturnType<typeof resolveConstraintsForMode>;
+  onTie: () => void;
+  onReveal: () => void;
+}) {
+  return (
+        <div
+          className={`flex min-w-0 flex-col justify-center gap-6 py-2 ${
+            showTape ? "flex-[1_1_280px] items-stretch" : "flex-[1_1_180px] items-center"
+          }`}
+        >
+          {awaitingVote ? (
+            <>
+              <VsMark size="lg" />
+              <div className="flex w-full flex-col items-center gap-3 text-center">
+                <h2 className="m-0 font-display text-[26px] leading-[1.1] font-normal tracking-[0.03em] uppercase">
+                  Who drew it better?
+                </h2>
+                <p className="m-0 text-sm text-muted">
+                  Voting reveals both models and their metrics.
+                </p>
+                <button
+                  type="button"
+                  onClick={onTie}
+                  className="min-h-12 w-full cursor-pointer border-2 border-paper bg-transparent px-4 font-display text-lg tracking-[0.05em] uppercase text-paper hover:bg-paper hover:text-ink"
+                >
+                  It&apos;s a tie
+                </button>
+                <button
+                  type="button"
+                  onClick={onReveal}
+                  className="inline-flex min-h-11 cursor-pointer items-center text-sm text-muted underline hover:text-paper"
+                >
+                  Reveal without voting
+                </button>
+              </div>
+            </>
+          ) : showTape ? (
+            <>
+              <VsMark size="md" />
+              <TaleOfTheTape stats={tapeStats} />
+            </>
+          ) : (
+            <>
+              <VsMark size="lg" />
+              <div className="flex flex-col items-center gap-2.5 text-center">
+                <h2 className="m-0 font-mono text-xs font-semibold tracking-[0.1em] uppercase text-muted">
+                  Rules of the bout
+                </h2>
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 font-semibold">
+                  <li>
+                    {rulesConstraints.minShapes}–{rulesConstraints.maxShapes} shapes
+                  </li>
+                  <li>viewBox 400×400</li>
+                  <li>3-stage validator</li>
+                  <li>Max 1 retry</li>
+                  {rulesConstraints.allowedPalette ? (
+                    <li className="flex flex-col items-center gap-1.5">
+                      Palette lock
+                      <span className="flex flex-wrap justify-center gap-1">
+                        {rulesConstraints.allowedPalette.map((hex) => (
+                          <span
+                            key={hex}
+                            title={hex}
+                            className="h-4 w-4 border border-line-strong"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </span>
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            </>
+          )}
+        </div>
   );
 }
