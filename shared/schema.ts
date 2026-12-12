@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 export const CANVAS_SIZE = 400;
+export const ANCHOR_MIN = -100;
+export const ANCHOR_MAX = 500;
+export const STRICT_MIN = -10;
+export const STRICT_MAX = 410;
 export const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 export function isHexColor(value: string | undefined): value is string {

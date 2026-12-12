@@ -211,4 +211,26 @@ describe("IncrementalDrawingParser", () => {
       },
     ]);
   });
+
+  it("handles fenced input, trailing prose, and non-object elements inside shapes", () => {
+    const raw = [
+      "```json\n",
+      '{"title":"Fenced","background":"#0F172A","shapes":[null,42,"bad",[1,2],',
+      '{"type":"circle","cx":120,"cy":120,"r":25,"fill":"#F59E0B"}]}',
+      "\n```\nHere is your drawing!",
+    ].join("");
+
+    const events = runChunks([...raw]);
+    expect(events.find((e) => e.type === "background")).toEqual({
+      type: "background",
+      color: "#0F172A",
+    });
+    expect(events.filter((e) => e.type === "shape_preview")).toEqual([
+      {
+        type: "shape_preview",
+        index: 4,
+        shape: { type: "circle", cx: 120, cy: 120, r: 25, fill: "#F59E0B" },
+      },
+    ]);
+  });
 });

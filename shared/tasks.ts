@@ -1,4 +1,12 @@
-import { CANVAS_SIZE, normalizeHexColor, type ShapeType } from "./schema";
+import {
+  ANCHOR_MAX,
+  ANCHOR_MIN,
+  CANVAS_SIZE,
+  STRICT_MAX,
+  STRICT_MIN,
+  normalizeHexColor,
+  type ShapeType,
+} from "./schema";
 
 export type GameMode = "free_draw" | "ten_shapes" | "palette_lock";
 
@@ -220,7 +228,7 @@ export function formatConstraintBullets(constraints: TaskConstraints): string[] 
 
   if (constraints.minDistinctColors !== undefined && constraints.minDistinctColors > 0) {
     bullets.push(
-      `Use at least ${constraints.minDistinctColors} distinct hex colors across shape "fill" and "stroke" values (excluding "background" and "none").`,
+      `Use at least ${constraints.minDistinctColors} distinct visible hex colors across shape "fill" and stroked "stroke" values (excluding "background", "none", and strokeWidth 0).`,
     );
   }
 
@@ -233,11 +241,11 @@ export function formatConstraintBullets(constraints: TaskConstraints): string[] 
 
   if (constraints.strictBounds) {
     bullets.push(
-      `Strict bounds: every shape's bounding box must stay completely inside [-10, 410] on both X and Y axes.`,
+      `Strict bounds: every shape's bounding box must stay completely inside [${STRICT_MIN}, ${STRICT_MAX}] on both X and Y axes.`,
     );
   } else {
     bullets.push(
-      `Keep all anchor coordinates within [-100, 500] and ensure every shape intersects the visible [0, ${CANVAS_SIZE}] canvas.`,
+      `Keep all anchor coordinates within [${ANCHOR_MIN}, ${ANCHOR_MAX}] and ensure every shape intersects the visible [0, ${CANVAS_SIZE}] canvas.`,
     );
   }
 

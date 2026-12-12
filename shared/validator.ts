@@ -1,8 +1,12 @@
 import {
+  ANCHOR_MAX,
+  ANCHOR_MIN,
   CANVAS_SIZE,
   DrawingSchema,
   KNOWN_ROOT_KEYS,
   KNOWN_SHAPE_KEYS_BY_TYPE,
+  STRICT_MAX,
+  STRICT_MIN,
   isHexColor,
   normalizeHexColor,
   resolveShapeStyle,
@@ -49,10 +53,6 @@ export interface BoundingBox {
   maxY: number;
 }
 
-const ANCHOR_MIN = -100;
-const ANCHOR_MAX = 500;
-const STRICT_MIN = -10;
-const STRICT_MAX = 410;
 const MIN_CANVAS_INTERSECTION = 4;
 const MIN_LINE_LENGTH = 2;
 const MIN_POLYGON_AREA = 4;
@@ -476,16 +476,28 @@ function validateStage3Constraints(
     const interH =
       Math.min(CANVAS_SIZE, bbox.maxY + pad) - Math.max(0, bbox.minY - pad);
 
-    const intersectsEnough = isOpenShape
-      ? interW > 0 && interH > 0 && Math.max(interW, interH) >= MIN_CANVAS_INTERSECTION
-      : interW >= MIN_CANVAS_INTERSECTION && interH >= MIN_CANVAS_INTERSECTION;
+    let intersectsEnough: boolean;
+    if (isOpenShape) {
+      intersectsEnough =
+        interW > 0 && interH > 0 && Math.max(interW, interH) >= MIN_CANVAS_INTERSECTION;
+    } else {
+      const bboxW = bbox.maxX - bbox.minX;
+      const bboxH = bbox.maxY - bbox.minY;
+      const reqW = Math.min(MIN_CANVAS_INTERSECTION, bboxW);
+      const reqH = Math.min(MIN_CANVAS_INTERSECTION, bboxH);
+      intersectsEnough =
+        bboxW > 0 &&
+        bboxH > 0 &&
+        interW + 1e-9 >= reqW &&
+        interH + 1e-9 >= reqH;
+    }
 
     if (!intersectsEnough) {
       errors.push({
         stage: 3,
         path: shapePath,
         shapeIndex: index,
-        message: `Shape does not visibly intersect the [0, ${CANVAS_SIZE}] canvas by at least ${MIN_CANVAS_INTERSECTION}px.`,
+        message: `Shape does not visibly intersect the [0, ${CANVAS_SIZE}] canvas.`,
       });
     }
   });
@@ -531,8 +543,13 @@ export function validateDrawingResponse(
   options: ValidateOptions = {},
 ): ValidationResult {
   const constraints: TaskConstraints = {
-    ...GLOBAL_DEFAULT_CONSTRAINTS,
-    ...options.constraints,
+    minShapes: options.constraints?.minShapes ?? GLOBAL_DEFAULT_CONSTRAINTS.minShapes,
+    maxShapes: options.constraints?.maxShapes ?? GLOBAL_DEFAULT_CONSTRAINTS.maxShapes,
+    strictBounds:
+      options.constraints?.strictBounds ?? GLOBAL_DEFAULT_CONSTRAINTS.strictBounds,
+    minDistinctColors: options.constraints?.minDistinctColors,
+    allowedPalette: options.constraints?.allowedPalette,
+    requireAnyOfTypes: options.constraints?.requireAnyOfTypes,
   };
 
   // Stage 1: Raw JSON syntax (no markdown fence stripping)

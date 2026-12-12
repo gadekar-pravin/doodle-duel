@@ -330,6 +330,84 @@ describe("Stage 3: Semantic, geometry, bounds, and task constraints", () => {
     expect(result.diagnostics?.nonBackgroundCoveragePct).toBeGreaterThan(5);
     expect(result.diagnostics?.nonBackgroundCoveragePct).toBeLessThan(15);
   });
+
+  it("allows small on-canvas closed shapes (stars, thin clock hands) while rejecting partially off-canvas ones", () => {
+    const onCanvas = makeValidDrawing({
+      shapes: [
+        { type: "circle", cx: 50, cy: 50, r: 1.5, fill: "#FFFFFF" },
+        { type: "rect", x: 100, y: 100, width: 80, height: 3, fill: "#111827" },
+        { type: "circle", cx: 200, cy: 200, r: 30, fill: "#FACC15" },
+      ],
+    });
+    expect(validateDrawingResponse(JSON.stringify(onCanvas)).valid).toBe(true);
+
+    const clippedSmall = makeValidDrawing({
+      shapes: [
+        { type: "circle", cx: 0, cy: 50, r: 1.5, fill: "#FFFFFF" },
+        { type: "rect", x: 100, y: 100, width: 80, height: 3, fill: "#111827" },
+        { type: "circle", cx: 200, cy: 200, r: 30, fill: "#FACC15" },
+      ],
+    });
+    const res = validateDrawingResponse(JSON.stringify(clippedSmall));
+    expect(res.valid).toBe(false);
+    expect(res.errors.some((e) => e.shapeIndex === 0)).toBe(true);
+  });
+
+  it("computes quadratic Bezier extremum and rotated-ellipse bounding boxes accurately", () => {
+    // Curve from (0, 200) -> cp1 (200, 0) -> (400, 200): peak at t=0.5 is y = 100
+    const bezierBox = getShapeBoundingBox({
+      type: "curve",
+      start: [0, 200],
+      cp1: [200, 0],
+      end: [400, 200],
+      stroke: "#000000",
+    });
+    expect(bezierBox.minY).toBeCloseTo(100, 5);
+    expect(bezierBox.maxY).toBeCloseTo(200, 5);
+
+    // Ellipse rx=60, ry=20 rotated 90 degrees -> half-extents swap to hx=20, hy=60
+    const ellipseBox = getShapeBoundingBox({
+      type: "ellipse",
+      cx: 200,
+      cy: 200,
+      rx: 60,
+      ry: 20,
+      rotation: 90,
+      fill: "#000000",
+    });
+    expect(ellipseBox.minX).toBeCloseTo(180, 5);
+    expect(ellipseBox.maxX).toBeCloseTo(220, 5);
+    expect(ellipseBox.minY).toBeCloseTo(140, 5);
+    expect(ellipseBox.maxY).toBeCloseTo(260, 5);
+  });
+
+  it("rejects out-of-range anchors, enforces shape count limits, and ignores explicit undefined constraint overrides", () => {
+    const outOfRange = makeValidDrawing({
+      shapes: [
+        { type: "circle", cx: -150, cy: 200, r: 200, fill: "#FACC15" },
+        { type: "rect", x: 100, y: 100, width: 100, height: 100, fill: "#EF4444" },
+        { type: "circle", cx: 200, cy: 200, r: 30, fill: "#2563EB" },
+      ],
+    });
+    const anchorRes = validateDrawingResponse(JSON.stringify(outOfRange));
+    expect(anchorRes.valid).toBe(false);
+    expect(anchorRes.errors.some((e) => e.shapeIndex === 0 && e.message.includes("Anchor"))).toBe(true);
+
+    const tooFew = makeValidDrawing({
+      shapes: [{ type: "circle", cx: 200, cy: 200, r: 30, fill: "#2563EB" }],
+    });
+    const undefRes = validateDrawingResponse(JSON.stringify(tooFew), {
+      constraints: { minShapes: undefined, maxShapes: undefined },
+    });
+    expect(undefRes.valid).toBe(false);
+    expect(undefRes.errors[0]?.path).toBe("shapes");
+
+    const tooManyRes = validateDrawingResponse(JSON.stringify(makeValidDrawing()), {
+      constraints: { minShapes: 1, maxShapes: 2 },
+    });
+    expect(tooManyRes.valid).toBe(false);
+    expect(tooManyRes.errors[0]?.path).toBe("shapes");
+  });
 });
 
 describe("Baseline tasks & constraint formatting", () => {
