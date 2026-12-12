@@ -288,6 +288,7 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
     slotAStream.reset();
     slotBStream.reset();
     setDuelId(null);
+    setActivePrompt("");
     setRevealed(false);
     setCurrentDuelVote(null);
     setSlotViews([DEFAULT_SLOT_VIEW, DEFAULT_SLOT_VIEW]);
@@ -682,7 +683,7 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
         aria-label="Arena"
         className="flex flex-wrap items-stretch gap-6 fit:grid fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,4fr)_minmax(240px,1.6fr)_minmax(0,4fr)] fit:grid-rows-[auto_minmax(18rem,1fr)_auto] fit:gap-y-0"
       >
-        {([0, "center", 1] as const).map((slotIdx) => {
+        {([0, 1, "center"] as const).map((slotIdx) => {
           if (slotIdx === "center") return centerColumn;
           const letter = slotLetter(slotIdx);
           const corner: Corner = slotIdx === 0 ? "a" : "b";
@@ -743,8 +744,8 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
           return (
             <article
               key={`slot-${letter}`}
-              className={`flex min-w-0 flex-[1_1_420px] flex-col bg-panel fit:order-none fit:row-span-3 ${
-                slotIdx === 0 ? "order-1" : "order-2"
+              className={`flex min-w-0 flex-[1_1_420px] flex-col bg-panel fit:row-span-3 fit:row-start-1 ${
+                slotIdx === 0 ? "fit:col-start-1" : "fit:col-start-3"
               } fit:grid fit:min-h-0 fit:grid-rows-subgrid ${
                 isWinner
                   ? `border border-line outline-[3px] -outline-offset-[3px] outline-solid ${CORNER_OUTLINE[corner]}`
@@ -873,7 +874,7 @@ function CenterColumn({
 }) {
   return (
         <div
-          className="order-3 flex min-w-0 basis-full flex-col items-center justify-center-safe gap-6 py-2 fit:order-none fit:row-span-3 fit:min-h-0 fit:gap-4 fit:overflow-y-auto"
+          className="flex min-w-0 basis-full flex-col items-center justify-center-safe gap-6 py-2 fit:col-start-2 fit:row-span-3 fit:row-start-1 fit:min-h-0 fit:gap-4 fit:overflow-y-auto"
         >
           {awaitingVote ? (
             <>

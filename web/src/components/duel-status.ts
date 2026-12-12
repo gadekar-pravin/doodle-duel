@@ -130,8 +130,9 @@ export function computeTapeStats(
   return {
     ttfsMs: stream.attempt1?.metrics.ttfsMs ?? null,
     totalMs:
-      stream.totalLatencyMs ??
-      (attempts.length > 0 && !interrupted ? attemptLatencyMs : null),
+      interrupted
+        ? null
+        : (stream.totalLatencyMs ?? (attempts.length > 0 ? attemptLatencyMs : null)),
     attempts:
       stream.status === "idle"
         ? null
