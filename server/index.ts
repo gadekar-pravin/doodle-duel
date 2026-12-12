@@ -1,9 +1,16 @@
 import "dotenv/config";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { z } from "zod";
+import {
+  parseBenchmarkJsonl,
+  summarizeBenchmarkRun,
+  type BenchmarkRunMeta,
+  type ModelBenchmarkSummary,
+} from "../shared/benchmark";
 import {
   getBaselineTaskById,
   getPaletteById,
@@ -67,14 +74,30 @@ const DrawStreamRequestSchema = z.object({
 export interface CreateAppDeps {
   env?: NodeJS.ProcessEnv;
   getProvider?: (modelId: ModelId) => LLMProvider | null;
+  benchmarksDir?: string;
   timeouts?: {
     firstTokenMs?: number;
     attemptTotalMs?: number;
   };
 }
 
+const DEFAULT_BENCHMARKS_DIR = fileURLToPath(
+  new URL("../benchmarks/results", import.meta.url),
+);
+const SAFE_RUN_ID_REGEX = /^[a-zA-Z0-9._-]+$/;
+
+export interface BenchmarkRunListItem {
+  runId: string;
+  filename: string;
+  startedAt: string;
+  recordCount: number;
+  meta: BenchmarkRunMeta;
+  summary: ModelBenchmarkSummary[];
+}
+
 export function createApp(deps: CreateAppDeps = {}): Hono {
   const env = deps.env ?? process.env;
+  const benchmarksDir = deps.benchmarksDir ?? DEFAULT_BENCHMARKS_DIR;
   const cachedProviders: Partial<Record<ModelId, LLMProvider>> = {};
 
   const resolveProvider = (modelId: ModelId): LLMProvider | null => {
@@ -106,6 +129,72 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
 
   server.get("/api/health", (c) => {
     return c.json(getHealthStatus(env));
+  });
+
+  server.get("/api/benchmarks", (c) => {
+    if (!fs.existsSync(benchmarksDir)) {
+      return c.json({ runs: [] });
+    }
+
+    const files = fs
+      .readdirSync(benchmarksDir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .sort()
+      .reverse();
+
+    const runs: BenchmarkRunListItem[] = [];
+    for (const filename of files) {
+      const fullPath = path.join(benchmarksDir, filename);
+      try {
+        const raw = fs.readFileSync(fullPath, "utf-8");
+        const parsed = parseBenchmarkJsonl(raw);
+        runs.push({
+          runId: filename.replace(/\.jsonl$/, ""),
+          filename,
+          startedAt: parsed.meta.startedAt,
+          recordCount: parsed.records.length,
+          meta: parsed.meta,
+          summary: summarizeBenchmarkRun(parsed.meta, parsed.records),
+        });
+      } catch {
+        // Skip unreadable or malformed JSONL files
+      }
+    }
+
+    return c.json({ runs });
+  });
+
+  server.get("/api/benchmarks/:runId", (c) => {
+    const runId = c.req.param("runId");
+    if (!SAFE_RUN_ID_REGEX.test(runId)) {
+      return c.json({ error: "Invalid benchmark runId." }, 400);
+    }
+
+    const fullPath = path.join(benchmarksDir, `${runId}.jsonl`);
+    if (!fs.existsSync(fullPath)) {
+      return c.json({ error: `Benchmark run "${runId}" not found.` }, 404);
+    }
+
+    try {
+      const raw = fs.readFileSync(fullPath, "utf-8");
+      const parsed = parseBenchmarkJsonl(raw);
+      return c.json({
+        runId,
+        meta: parsed.meta,
+        records: parsed.records,
+        summary: summarizeBenchmarkRun(parsed.meta, parsed.records),
+      });
+    } catch (err) {
+      return c.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed to parse benchmark JSONL.",
+        },
+        500,
+      );
+    }
   });
 
   server.post("/api/draw/stream", async (c) => {
