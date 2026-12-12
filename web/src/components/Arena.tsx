@@ -91,7 +91,7 @@ const TAPE_ROWS: { label: string; format: (s: TapeStats) => string }[] = [
 
 function TaleOfTheTape({ stats }: { stats: [TapeStats, TapeStats] }) {
   return (
-    <div>
+    <div className="w-full max-w-md">
       <h2 className="mb-2.5 text-center font-display text-2xl font-normal uppercase tracking-[0.05em] fit:mb-1.5 fit:text-xl">
         Tale of the tape
       </h2>
@@ -283,6 +283,18 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
     slotBStream.cancel();
   };
 
+  // Back to the start screen: stop both streams and clear the finished duel
+  const handleNewDuel = () => {
+    slotAStream.reset();
+    slotBStream.reset();
+    setDuelId(null);
+    setRevealed(false);
+    setCurrentDuelVote(null);
+    setSlotViews([DEFAULT_SLOT_VIEW, DEFAULT_SLOT_VIEW]);
+    setInspectSlot(null);
+    setSetupOpen(true);
+  };
+
   const handleVote = (winner: VoteChoice) => {
     if (!duelId || currentDuelVote !== null) return;
     onRecordVote({
@@ -355,6 +367,7 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
       hideIdentities={hideIdentities}
       onVote={handleVote}
       onReveal={() => setRevealed(true)}
+      onNewDuel={anyStreaming ? null : handleNewDuel}
     />
   );
 
@@ -376,36 +389,62 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
       {showFullSetup ? null : (
         <section
           aria-label="Duel setup"
-          className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-line bg-panel px-4 py-1.5"
+          className="border border-line bg-panel px-3 py-1.5"
         >
-          <button
-            type="button"
-            onClick={() => setSetupOpen(true)}
-            aria-expanded={false}
-            className="min-h-11 cursor-pointer border border-line-strong px-3.5 font-semibold text-paper hover:border-paper"
-          >
-            Edit setup
-          </button>
-          <span className="min-w-0 flex-1 truncate font-mono text-xs uppercase tracking-[0.08em] text-muted">
-            {setupSummary}
-          </span>
-          <button
-            type="button"
-            onClick={() => startDuel(prompt)}
-            disabled={!prompt.trim() || !canDuel}
-            className="min-h-11 cursor-pointer bg-paper px-5 font-display text-lg uppercase tracking-[0.05em] text-ink hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {anyStreaming ? "Restart duel" : "Rematch"}
-          </button>
-          {anyStreaming ? (
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={handleCancel}
-              className="min-h-11 cursor-pointer border border-coral px-4 font-display text-lg uppercase tracking-[0.05em] text-coral hover:bg-coral/10"
+              onClick={() => setSetupOpen(true)}
+              aria-expanded={false}
+              title={setupSummary}
+              className="min-h-11 cursor-pointer border border-line-strong px-3.5 font-semibold text-paper hover:border-paper"
             >
-              Stop
+              Edit setup
             </button>
-          ) : null}
+            <span className="hidden max-w-[18rem] truncate font-mono text-xs uppercase tracking-[0.08em] text-muted xl:block">
+              {setupSummary}
+            </span>
+            <label htmlFor="duel-prompt-bar" className="sr-only">
+              Drawing prompt
+            </label>
+            <input
+              id="duel-prompt-bar"
+              type="text"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Describe a scene to draw in vector JSON..."
+              maxLength={500}
+              className="h-11 min-w-0 flex-[1_1_240px] border border-line-strong bg-ink px-3.5 font-medium text-paper placeholder:text-muted focus:border-paper focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!prompt.trim() || !canDuel}
+              className="min-h-11 cursor-pointer bg-paper px-5 font-display text-lg uppercase tracking-[0.05em] text-ink hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {anyStreaming
+                ? "Restart duel"
+                : prompt.trim() === activePrompt
+                  ? "Rematch"
+                  : "Duel!"}
+            </button>
+            {anyStreaming ? (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="min-h-11 cursor-pointer border border-coral px-4 font-display text-lg uppercase tracking-[0.05em] text-coral hover:bg-coral/10"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleNewDuel}
+                className="min-h-11 cursor-pointer border border-line-strong px-4 font-display text-lg uppercase tracking-[0.05em] text-paper hover:border-paper"
+              >
+                New duel
+              </button>
+            )}
+          </form>
         </section>
       )}
       <section
@@ -641,7 +680,7 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
       {/* Arena */}
       <section
         aria-label="Arena"
-        className="flex flex-wrap items-stretch gap-6 fit:grid fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,4fr)_minmax(240px,1.6fr)_minmax(0,4fr)] fit:grid-rows-[auto_minmax(0,1fr)_auto] fit:gap-y-0"
+        className="flex flex-wrap items-stretch gap-6 fit:grid fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,4fr)_minmax(240px,1.6fr)_minmax(0,4fr)] fit:grid-rows-[auto_minmax(18rem,1fr)_auto] fit:gap-y-0"
       >
         {([0, "center", 1] as const).map((slotIdx) => {
           if (slotIdx === "center") return centerColumn;
@@ -704,7 +743,9 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
           return (
             <article
               key={`slot-${letter}`}
-              className={`flex min-w-0 flex-[4_1_420px] flex-col bg-panel fit:row-span-3 fit:grid fit:min-h-0 fit:grid-rows-subgrid ${
+              className={`flex min-w-0 flex-[1_1_420px] flex-col bg-panel fit:order-none fit:row-span-3 ${
+                slotIdx === 0 ? "order-1" : "order-2"
+              } fit:grid fit:min-h-0 fit:grid-rows-subgrid ${
                 isWinner
                   ? `border border-line outline-[3px] -outline-offset-[3px] outline-solid ${CORNER_OUTLINE[corner]}`
                   : "border border-line"
@@ -818,6 +859,7 @@ function CenterColumn({
   hideIdentities,
   onVote,
   onReveal,
+  onNewDuel,
 }: {
   awaitingVote: boolean;
   showTape: boolean;
@@ -827,17 +869,16 @@ function CenterColumn({
   hideIdentities: boolean;
   onVote: (choice: VoteChoice) => void;
   onReveal: () => void;
+  onNewDuel: (() => void) | null;
 }) {
   return (
         <div
-          className={`flex min-w-0 flex-col justify-center gap-6 py-2 fit:row-span-3 fit:min-h-0 fit:gap-4 fit:overflow-y-auto ${
-            showTape ? "flex-[1_1_280px] items-stretch" : "flex-[1_1_180px] items-center"
-          }`}
+          className="order-3 flex min-w-0 basis-full flex-col items-center justify-center-safe gap-6 py-2 fit:order-none fit:row-span-3 fit:min-h-0 fit:gap-4 fit:overflow-y-auto"
         >
           {awaitingVote ? (
             <>
               <VsMark size="lg" />
-              <div className="flex w-full flex-col items-center gap-3 text-center">
+              <div className="flex w-full max-w-sm flex-col items-center gap-3 text-center">
                 <h2 className="m-0 font-display text-[26px] leading-[1.1] font-normal tracking-[0.03em] uppercase">
                   Who drew it better?
                 </h2>
@@ -874,6 +915,15 @@ function CenterColumn({
             <>
               <VsMark size="md" />
               <TaleOfTheTape stats={tapeStats} />
+              {onNewDuel ? (
+                <button
+                  type="button"
+                  onClick={onNewDuel}
+                  className="min-h-12 w-full max-w-md cursor-pointer border-2 border-paper font-display text-xl tracking-[0.05em] uppercase text-paper hover:bg-paper hover:text-ink"
+                >
+                  New duel
+                </button>
+              ) : null}
             </>
           ) : (
             <>

@@ -102,7 +102,12 @@ export function computeTapeStats(
   );
   const latest = stream.attempt2 ?? stream.attempt1;
   const thinkingIncluded =
-    getModelCatalogSpec(modelId)?.thinkingTokensIncludedInOutput ?? true;
+    getModelCatalogSpec(modelId)?.thinkingTokensIncludedInOutput ?? false;
+  // Stopped or errored mid-attempt: that attempt has no snapshot, so totals are unknown
+  const interrupted =
+    stream.status !== "idle" &&
+    !isStreamActive(stream.status) &&
+    (stream.currentAttempt === 2 ? stream.attempt2 : stream.attempt1) === null;
 
   const tokensOut = sumOrNull(
     attempts.map((a) => {
@@ -116,7 +121,7 @@ export function computeTapeStats(
   const attemptLatencyMs = attempts.reduce((acc, a) => acc + a.metrics.latencyMs, 0);
 
   let shapes: number | null = null;
-  if (isStreamActive(stream.status)) {
+  if (isStreamActive(stream.status) || interrupted) {
     shapes = stream.livePreviewShapes.length;
   } else if (latest) {
     shapes = latest.drawing?.shapes.length ?? latest.previewShapes.length;
@@ -125,7 +130,8 @@ export function computeTapeStats(
   return {
     ttfsMs: stream.attempt1?.metrics.ttfsMs ?? null,
     totalMs:
-      stream.totalLatencyMs ?? (attempts.length > 0 ? attemptLatencyMs : null),
+      stream.totalLatencyMs ??
+      (attempts.length > 0 && !interrupted ? attemptLatencyMs : null),
     attempts:
       stream.status === "idle"
         ? null
@@ -133,13 +139,13 @@ export function computeTapeStats(
           ? 2
           : 1,
     shapes,
-    tokensIn: sumOrNull(attempts.map((a) => a.metrics.promptTokens)),
-    tokensOut,
+    tokensIn: interrupted ? null : sumOrNull(attempts.map((a) => a.metrics.promptTokens)),
+    tokensOut: interrupted ? null : tokensOut,
     tokensPerSec:
-      tokensOut !== null && attemptLatencyMs > 0
+      !interrupted && tokensOut !== null && attemptLatencyMs > 0
         ? Math.round((tokensOut / attemptLatencyMs) * 1000)
         : null,
-    costUsd: sumOrNull(attempts.map((a) => a.metrics.estimatedCostUsd)),
+    costUsd: interrupted ? null : sumOrNull(attempts.map((a) => a.metrics.estimatedCostUsd)),
   };
 }
 

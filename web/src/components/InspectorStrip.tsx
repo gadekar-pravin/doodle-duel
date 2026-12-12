@@ -139,7 +139,11 @@ export function InspectorStrip({
       // The drawer is already unmounted here, so focus inside it has dropped to <body>
       const active = document.activeElement;
       if (!active || active === document.body || drawer?.contains(active)) {
-        trigger?.focus();
+        // The trigger can be disabled by now (e.g. auto-advanced to an empty retry)
+        const fallback = trigger?.closest("article")?.querySelector<HTMLElement>(
+          "button:not(:disabled)",
+        );
+        (trigger && !trigger.disabled ? trigger : fallback)?.focus();
       }
     };
   }, [inspectOpen]);
