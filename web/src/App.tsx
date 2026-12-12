@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Arena } from "./components/Arena";
+import { BenchmarkView } from "./components/BenchmarkView";
 
 interface HealthResponse {
   ok: boolean;
@@ -8,9 +10,12 @@ interface HealthResponse {
   };
 }
 
+type ActiveTab = "arena" | "benchmark";
+
 export function App() {
+  const [tab, setTab] = useState<ActiveTab>("arena");
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -23,56 +28,116 @@ export function App() {
       .then((data) => setHealth(data))
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Failed to reach API");
+        setHealthError(err instanceof Error ? err.message : "Failed to reach API");
       });
 
     return () => controller.abort();
   }, []);
 
+  const healthBadge = healthError
+    ? { label: "API Offline", cls: "border-rose-500/40 bg-rose-500/15 text-rose-300" }
+    : !health
+      ? { label: "Health: ...", cls: "border-slate-700 bg-slate-800 text-slate-400" }
+      : health.ok
+        ? { label: "Health: OK", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" }
+        : { label: "Keys Missing", cls: "border-amber-500/40 bg-amber-500/15 text-amber-200" };
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-6 px-6 py-12">
-      <header className="space-y-2">
-        <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">
-          Phase 0 Scaffold
-        </p>
-        <h1 className="text-3xl font-bold tracking-tight">Doodle Duel</h1>
-        <p className="text-slate-400">
-          Two language models. One prompt. Watch them draw in JSON.
-        </p>
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-20 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-base font-extrabold tracking-tight text-white sm:text-lg">
+              DOODLE DUEL
+            </h1>
+            <span className="hidden text-xs text-slate-400 sm:inline">
+              Watch LLMs draw in JSON
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <nav
+              aria-label="Primary views"
+              className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setTab("arena")}
+                aria-current={tab === "arena" ? "page" : undefined}
+                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
+                  tab === "arena"
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Arena
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("benchmark")}
+                aria-current={tab === "benchmark" ? "page" : undefined}
+                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
+                  tab === "benchmark"
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Benchmark
+              </button>
+            </nav>
+
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${healthBadge.cls}`}
+            >
+              {healthBadge.label}
+            </span>
+          </div>
+        </div>
       </header>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-          API Health
-        </h2>
-        {error ? (
-          <p className="text-sm text-rose-400">API unavailable: {error}</p>
-        ) : !health ? (
-          <p className="text-sm text-slate-400">Checking /api/health...</p>
-        ) : (
-          <div className="space-y-2 text-sm">
-            <p className={health.ok ? "text-emerald-400" : "text-amber-300"}>
-              {health.ok
-                ? "Both providers configured."
-                : "Missing API keys. Copy .env.example to .env and add GEMINI_API_KEY and ANTHROPIC_API_KEY."}
-            </p>
-            <ul className="space-y-1 text-slate-300">
-              <li>
-                Gemini ({health.providers.gemini.model}):{" "}
-                <span className="font-mono">
-                  {health.providers.gemini.configured ? "configured" : "missing"}
-                </span>
-              </li>
-              <li>
-                Anthropic ({health.providers.anthropic.model}):{" "}
-                <span className="font-mono">
-                  {health.providers.anthropic.configured ? "configured" : "missing"}
-                </span>
-              </li>
-            </ul>
+      {/* Main Content */}
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
+        {/* Preflight API Key / Server Health Banner */}
+        {healthError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200"
+          >
+            <strong>API server unreachable ({healthError}).</strong> Start the app
+            with <code className="rounded bg-slate-950 px-1.5 py-0.5">npm run dev</code>{" "}
+            so both the Hono proxy and Vite dev server are running.
           </div>
+        ) : health && !health.ok ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-100 space-y-1"
+          >
+            <p className="font-semibold">
+              Missing API keys — copy{" "}
+              <code className="rounded bg-slate-950 px-1 py-0.5">.env.example</code>{" "}
+              to <code className="rounded bg-slate-950 px-1 py-0.5">.env</code> and
+              restart the server:
+            </p>
+            <p className="font-mono text-[11px] text-amber-200/90">
+              GEMINI_API_KEY ({health.providers.gemini.model}):{" "}
+              {health.providers.gemini.configured ? "configured" : "MISSING"} ·
+              ANTHROPIC_API_KEY ({health.providers.anthropic.model}):{" "}
+              {health.providers.anthropic.configured ? "configured" : "MISSING"}
+            </p>
+          </div>
+        ) : null}
+
+        {tab === "arena" ? (
+          <Arena
+            geminiModelName={health?.providers.gemini.model ?? "gemini-3.8-flash"}
+            claudeModelName={health?.providers.anthropic.model ?? "claude-haiku-5-5"}
+            healthOk={Boolean(health?.ok)}
+          />
+        ) : (
+          <BenchmarkView />
         )}
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }

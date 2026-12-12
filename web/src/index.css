@@ -1,1 +1,34 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  accent-color: #22d3ee;
+}
+
+@keyframes shape-pop {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.shape-pop-in {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: shape-pop 220ms ease-out;
+  }
+}
+
+.status-pulse {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: soft-pulse 1.4s ease-in-out infinite;
+  }
+}
