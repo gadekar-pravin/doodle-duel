@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ModelId } from "../../../shared/models";
 import type { Drawing, Shape } from "../../../shared/schema";
 import type { GameMode } from "../../../shared/tasks";
 import type { ValidationError } from "../../../shared/validator";
 
-export type ModelId = "gemini-3.8-flash" | "claude-haiku";
+export type { ModelId };
 
 export interface PreviewShapeEntry {
   index: number;

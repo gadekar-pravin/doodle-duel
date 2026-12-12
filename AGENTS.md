@@ -5,6 +5,7 @@ Guidance for coding agents working in this repository. For full product and prot
 ## Project Layout
 
 - `shared/` — Browser- and Node-safe TypeScript shared by server, frontend, CLI, and tests:
+  - `models.ts`: Single source of truth for the 4-model roster (`gemini-3.8-flash`, `gemini-4-hydrogen`, `claude-haiku`, `claude-sonnet-5-5`), per-model defaults, and `pickRandomDistinctPair`.
   - `schema.ts`: Zod `DrawingSchema`, 7 shape primitives, canvas/bounds constants, hex color helpers, and `resolveShapeStyle`.
   - `tasks.ts`: Single source of truth for the 12 baseline tasks (`T01`–`T12`), 4 presets, 4 Palette Lock palettes, mode constraint resolution, and auto-generated prompt constraint bullets.
   - `validator.ts`: Three-stage validator (Stage 1 strict JSON → Stage 2 Zod schema → Stage 3 semantic/geometry/task constraints).
@@ -21,7 +22,7 @@ Guidance for coding agents working in this repository. For full product and prot
 - `npm run typecheck` — `tsc --noEmit` across the entire repo.
 - `npm run build` — `tsc --noEmit && vite build` (outputs `dist/web/`).
 - `npm test` — Runs all Vitest suites (`vitest run`).
-- `npm run benchmark -- [--runs 1] [--tasks T01,T06] [--models gemini-3.8-flash,claude-haiku] [--delay-ms 1200]` — Runs the sequential baseline suite and writes `benchmarks/results/<timestamp>.jsonl`.
+- `npm run benchmark -- [--runs 1] [--tasks T01,T06] [--models all|gemini-3.8-flash,gemini-4-hydrogen,claude-haiku,claude-sonnet-5-5] [--delay-ms 1200]` — Runs the sequential baseline suite and writes `benchmarks/results/<timestamp>.jsonl`.
 
 Run `npm run typecheck && npm run build && npm test` after code changes.
 

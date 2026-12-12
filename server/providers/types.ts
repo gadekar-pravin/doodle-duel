@@ -1,5 +1,11 @@
-export type ModelId = "gemini-3.8-flash" | "claude-haiku";
-export type ProviderKind = "gemini" | "anthropic";
+import {
+  MODEL_CATALOG,
+  type ModelId,
+  type ProviderKind,
+  type PublicModelInfo,
+} from "../../shared/models";
+
+export type { ModelId, ProviderKind, PublicModelInfo };
 
 export interface ModelConfig {
   id: ModelId;
@@ -13,8 +19,9 @@ export interface ModelConfig {
    * (Anthropic output_tokens is inclusive; Gemini candidatesTokenCount excludes thoughtsTokenCount).
    */
   thinkingTokensIncludedInOutput: boolean;
-  /** Null when the provider rejects a temperature parameter (e.g., Claude Haiku 5.5). */
+  /** Null when the provider rejects a temperature parameter (e.g., Claude 5.5). */
   defaultTemperature: number | null;
+  thinkingLevel: string | null;
 }
 
 export interface ChatMessage {
@@ -83,31 +90,54 @@ function parseEnvNumber(raw: string | undefined, fallback: number): number {
 export function getModelConfigs(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<ModelId, ModelConfig> {
-  const geminiModel = env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
-  const claudeModel = env.CLAUDE_MODEL?.trim() || "claude-haiku-5-5";
+  const entries = MODEL_CATALOG.map((spec) => {
+    const modelName =
+      (spec.envModelKey ? env[spec.envModelKey]?.trim() : undefined) ||
+      spec.defaultModelName;
+    const inputCostPer1M = parseEnvNumber(
+      spec.envInputCostKey ? env[spec.envInputCostKey] : undefined,
+      spec.defaultInputCostPer1M,
+    );
+    const outputCostPer1M = parseEnvNumber(
+      spec.envOutputCostKey ? env[spec.envOutputCostKey] : undefined,
+      spec.defaultOutputCostPer1M,
+    );
 
-  return {
-    "gemini-3.8-flash": {
-      id: "gemini-3.8-flash",
-      provider: "gemini",
-      modelName: geminiModel,
-      displayName: "Gemini 3.8 Flash",
-      inputCostPer1M: parseEnvNumber(env.GEMINI_INPUT_COST_PER_1M, 0.75),
-      outputCostPer1M: parseEnvNumber(env.GEMINI_OUTPUT_COST_PER_1M, 3.75),
-      thinkingTokensIncludedInOutput: false,
-      defaultTemperature: 0.2,
-    },
-    "claude-haiku": {
-      id: "claude-haiku",
-      provider: "anthropic",
-      modelName: claudeModel,
-      displayName: "Claude Haiku",
-      inputCostPer1M: parseEnvNumber(env.CLAUDE_INPUT_COST_PER_1M, 1.0),
-      outputCostPer1M: parseEnvNumber(env.CLAUDE_OUTPUT_COST_PER_1M, 5.0),
-      thinkingTokensIncludedInOutput: true,
-      defaultTemperature: null,
-    },
-  };
+    const config: ModelConfig = {
+      id: spec.id,
+      provider: spec.provider,
+      modelName,
+      displayName: spec.displayName,
+      inputCostPer1M,
+      outputCostPer1M,
+      thinkingTokensIncludedInOutput: spec.thinkingTokensIncludedInOutput,
+      defaultTemperature: spec.defaultTemperature,
+      thinkingLevel: spec.thinkingLevel,
+    };
+    return [spec.id, config] as const;
+  });
+
+  return Object.fromEntries(entries) as Record<ModelId, ModelConfig>;
+}
+
+export function getPublicModels(
+  env: NodeJS.ProcessEnv = process.env,
+): PublicModelInfo[] {
+  const configs = getModelConfigs(env);
+  const geminiConfigured = Boolean(env.GEMINI_API_KEY?.trim());
+  const anthropicConfigured = Boolean(env.ANTHROPIC_API_KEY?.trim());
+
+  return MODEL_CATALOG.map((spec) => {
+    const cfg = configs[spec.id];
+    return {
+      id: cfg.id,
+      provider: cfg.provider,
+      modelName: cfg.modelName,
+      displayName: cfg.displayName,
+      configured:
+        cfg.provider === "gemini" ? geminiConfigured : anthropicConfigured,
+    };
+  });
 }
 
 export function getBillableOutputTokens(

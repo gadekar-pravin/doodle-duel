@@ -2,7 +2,7 @@ import type { Drawing } from "./schema";
 import type { TaskCategory } from "./tasks";
 import type { ValidationError } from "./validator";
 
-export type BenchmarkModelId = "gemini-3.8-flash" | "claude-haiku";
+export type BenchmarkModelId = string;
 
 export interface BenchmarkModelMeta {
   modelName: string;
@@ -22,7 +22,7 @@ export interface BenchmarkRunMeta {
   jsonMode: "prompt" | "gemini_json_mode";
   runsPerTask: number;
   maxOutputTokens: number;
-  models: Record<BenchmarkModelId, BenchmarkModelMeta>;
+  models: Record<string, BenchmarkModelMeta>;
 }
 
 export interface BenchmarkAttemptLog {
@@ -166,16 +166,29 @@ export function summarizeBenchmarkRun(
   records: readonly BenchmarkTaskRecord[],
   visualScores: BlindVisualScoresMap = {},
 ): ModelBenchmarkSummary[] {
-  const modelIds: BenchmarkModelId[] = ["gemini-3.8-flash", "claude-haiku"];
+  const orderedIds: string[] = [...Object.keys(meta.models)];
+  for (const r of records) {
+    if (!orderedIds.includes(r.modelId)) {
+      orderedIds.push(r.modelId);
+    }
+  }
 
-  return modelIds
+  return orderedIds
     .filter((id) =>
       records.length > 0
         ? records.some((r) => r.modelId === id)
         : Boolean(meta.models[id]),
     )
     .map((modelId) => {
-      const modelMeta = meta.models[modelId];
+      const modelMeta: BenchmarkModelMeta = meta.models[modelId] ?? {
+        modelName: modelId,
+        displayName: modelId,
+        temperature: null,
+        thinkingLevel: null,
+        inputCostPer1M: 0,
+        outputCostPer1M: 0,
+        thinkingTokensIncludedInOutput: false,
+      };
       const modelRecords = records.filter((r) => r.modelId === modelId);
       const completed = modelRecords.filter(
         (r) => r.finalOutcome !== "provider_error" && r.finalOutcome !== "aborted",

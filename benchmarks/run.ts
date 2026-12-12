@@ -6,10 +6,16 @@ import {
   formatBenchmarkMarkdownTable,
   summarizeBenchmarkRun,
   type BenchmarkAttemptLog,
-  type BenchmarkModelId,
+  type BenchmarkModelMeta,
   type BenchmarkRunMeta,
   type BenchmarkTaskRecord,
 } from "../shared/benchmark";
+import {
+  ALL_MODEL_IDS,
+  isKnownModelId,
+  type ModelId,
+  type ProviderKind,
+} from "../shared/models";
 import { BASELINE_TASKS, type BaselineTask } from "../shared/tasks";
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
@@ -31,14 +37,14 @@ const MAX_TRANSPORT_BACKOFF_RETRIES = 3;
 interface CliOptions {
   runs: number;
   taskFilter?: Set<string>;
-  modelFilter?: BenchmarkModelId[];
+  modelFilter?: ModelId[];
   delayMs: number;
 }
 
 function parseCliArgs(argv: readonly string[]): CliOptions {
   let runs = 1;
   let taskFilter: Set<string> | undefined;
-  let modelFilter: BenchmarkModelId[] | undefined;
+  let modelFilter: ModelId[] | undefined;
   let delayMs = 1200;
 
   for (let i = 0; i < argv.length; i++) {
@@ -57,21 +63,31 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
           .filter(Boolean),
       );
     } else if (arg === "--models" && argv[i + 1]) {
-      const requested = argv[++i]!
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const valid: BenchmarkModelId[] = [];
-      for (const m of requested) {
-        if (m === "gemini-3.8-flash" || m === "claude-haiku") {
-          valid.push(m);
-        } else {
+      const rawModels = argv[++i]!.trim();
+      if (rawModels.toLowerCase() === "all") {
+        modelFilter = [...ALL_MODEL_IDS];
+      } else {
+        const requested = rawModels
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const valid: ModelId[] = [];
+        for (const m of requested) {
+          if (isKnownModelId(m)) {
+            if (!valid.includes(m)) valid.push(m);
+          } else {
+            throw new Error(
+              `Unknown model "${m}". Expected one of: ${ALL_MODEL_IDS.join(", ")} (or "all").`,
+            );
+          }
+        }
+        if (valid.length === 0) {
           throw new Error(
-            `Unknown model "${m}". Expected gemini-3.8-flash or claude-haiku.`,
+            `--models must specify at least one model: ${ALL_MODEL_IDS.join(", ")} (or "all").`,
           );
         }
+        modelFilter = valid;
       }
-      modelFilter = valid;
     } else if (arg === "--delay-ms" && argv[i + 1]) {
       const parsed = Number(argv[++i]);
       if (!Number.isFinite(parsed) || parsed < 0) {
@@ -180,10 +196,7 @@ async function runTaskWithRateLimitBackoff(options: {
 async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
   const modelConfigs = getModelConfigs(process.env);
-  const selectedModels: BenchmarkModelId[] = cli.modelFilter ?? [
-    "gemini-3.8-flash",
-    "claude-haiku",
-  ];
+  const selectedModels: ModelId[] = cli.modelFilter ?? [...ALL_MODEL_IDS];
   const selectedTasks = cli.taskFilter
     ? BASELINE_TASKS.filter((t) => cli.taskFilter!.has(t.id))
     : [...BASELINE_TASKS];
@@ -192,12 +205,12 @@ async function main() {
     throw new Error("No baseline tasks matched --tasks filter.");
   }
 
-  const providers: Partial<Record<BenchmarkModelId, LLMProvider>> = {};
-  if (selectedModels.includes("gemini-3.8-flash")) {
-    providers["gemini-3.8-flash"] = new GeminiProvider();
+  const providersByKind: Partial<Record<ProviderKind, LLMProvider>> = {};
+  if (selectedModels.some((id) => modelConfigs[id].provider === "gemini")) {
+    providersByKind.gemini = new GeminiProvider();
   }
-  if (selectedModels.includes("claude-haiku")) {
-    providers["claude-haiku"] = new AnthropicProvider();
+  if (selectedModels.some((id) => modelConfigs[id].provider === "anthropic")) {
+    providersByKind.anthropic = new AnthropicProvider();
   }
 
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -205,6 +218,20 @@ async function main() {
   const outPath = path.join(RESULTS_DIR, `${runId}.jsonl`);
   const geminiJsonMode =
     process.env.GEMINI_JSON_MODE?.trim().toLowerCase() === "true";
+
+  const modelsMeta: Record<string, BenchmarkModelMeta> = {};
+  for (const id of selectedModels) {
+    const cfg = modelConfigs[id];
+    modelsMeta[id] = {
+      modelName: cfg.modelName,
+      displayName: cfg.displayName,
+      temperature: cfg.defaultTemperature,
+      thinkingLevel: cfg.thinkingLevel,
+      inputCostPer1M: cfg.inputCostPer1M,
+      outputCostPer1M: cfg.outputCostPer1M,
+      thinkingTokensIncludedInOutput: cfg.thinkingTokensIncludedInOutput,
+    };
+  }
 
   const meta: BenchmarkRunMeta = {
     type: "run_meta",
@@ -214,28 +241,7 @@ async function main() {
     jsonMode: geminiJsonMode ? "gemini_json_mode" : "prompt",
     runsPerTask: cli.runs,
     maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-    models: {
-      "gemini-3.8-flash": {
-        modelName: modelConfigs["gemini-3.8-flash"].modelName,
-        displayName: modelConfigs["gemini-3.8-flash"].displayName,
-        temperature: modelConfigs["gemini-3.8-flash"].defaultTemperature,
-        thinkingLevel: "LOW",
-        inputCostPer1M: modelConfigs["gemini-3.8-flash"].inputCostPer1M,
-        outputCostPer1M: modelConfigs["gemini-3.8-flash"].outputCostPer1M,
-        thinkingTokensIncludedInOutput:
-          modelConfigs["gemini-3.8-flash"].thinkingTokensIncludedInOutput,
-      },
-      "claude-haiku": {
-        modelName: modelConfigs["claude-haiku"].modelName,
-        displayName: modelConfigs["claude-haiku"].displayName,
-        temperature: modelConfigs["claude-haiku"].defaultTemperature,
-        thinkingLevel: null,
-        inputCostPer1M: modelConfigs["claude-haiku"].inputCostPer1M,
-        outputCostPer1M: modelConfigs["claude-haiku"].outputCostPer1M,
-        thinkingTokensIncludedInOutput:
-          modelConfigs["claude-haiku"].thinkingTokensIncludedInOutput,
-      },
-    },
+    models: modelsMeta,
   };
 
   fs.writeFileSync(outPath, `${JSON.stringify(meta)}\n`, "utf-8");
@@ -251,7 +257,7 @@ async function main() {
 
   for (const modelId of selectedModels) {
     const modelConfig = modelConfigs[modelId];
-    const provider = providers[modelId]!;
+    const provider = providersByKind[modelConfig.provider]!;
 
     for (let runIndex = 1; runIndex <= cli.runs; runIndex++) {
       for (const task of selectedTasks) {

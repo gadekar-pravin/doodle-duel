@@ -11,6 +11,7 @@ import {
   type BenchmarkRunMeta,
   type ModelBenchmarkSummary,
 } from "../shared/benchmark";
+import { ALL_MODEL_IDS, type PublicModelInfo } from "../shared/models";
 import {
   getBaselineTaskById,
   getPaletteById,
@@ -22,8 +23,10 @@ import { AnthropicProvider } from "./providers/anthropic";
 import { GeminiProvider } from "./providers/gemini";
 import {
   getModelConfigs,
+  getPublicModels,
   type LLMProvider,
   type ModelId,
+  type ProviderKind,
 } from "./providers/types";
 
 export interface HealthResponse {
@@ -38,6 +41,7 @@ export interface HealthResponse {
       model: string;
     };
   };
+  models: PublicModelInfo[];
 }
 
 export function getHealthStatus(
@@ -59,12 +63,13 @@ export function getHealthStatus(
         model: configs["claude-haiku"].modelName,
       },
     },
+    models: getPublicModels(env),
   };
 }
 
 const DrawStreamRequestSchema = z.object({
   duelId: z.string().trim().min(1).max(128),
-  modelId: z.enum(["gemini-3.8-flash", "claude-haiku"]),
+  modelId: z.enum(ALL_MODEL_IDS),
   prompt: z.string().trim().min(1).max(500),
   mode: z.enum(["free_draw", "ten_shapes", "palette_lock"]).default("free_draw"),
   paletteId: z.string().trim().min(1).max(64).optional(),
@@ -98,29 +103,31 @@ export interface BenchmarkRunListItem {
 export function createApp(deps: CreateAppDeps = {}): Hono {
   const env = deps.env ?? process.env;
   const benchmarksDir = deps.benchmarksDir ?? DEFAULT_BENCHMARKS_DIR;
-  const cachedProviders: Partial<Record<ModelId, LLMProvider>> = {};
+  const cachedProviders: Partial<Record<ProviderKind, LLMProvider>> = {};
+  const modelConfigs = getModelConfigs(env);
 
   const resolveProvider = (modelId: ModelId): LLMProvider | null => {
     if (deps.getProvider) {
       return deps.getProvider(modelId);
     }
-    if (cachedProviders[modelId]) {
-      return cachedProviders[modelId]!;
+    const kind = modelConfigs[modelId].provider;
+    if (cachedProviders[kind]) {
+      return cachedProviders[kind]!;
     }
-    if (modelId === "gemini-3.8-flash") {
+    if (kind === "gemini") {
       if (!env.GEMINI_API_KEY?.trim()) return null;
-      cachedProviders[modelId] = new GeminiProvider({
+      cachedProviders.gemini = new GeminiProvider({
         apiKey: env.GEMINI_API_KEY,
         jsonMode: env.GEMINI_JSON_MODE?.trim().toLowerCase() === "true",
       });
-      return cachedProviders[modelId]!;
+      return cachedProviders.gemini;
     }
-    if (modelId === "claude-haiku") {
+    if (kind === "anthropic") {
       if (!env.ANTHROPIC_API_KEY?.trim()) return null;
-      cachedProviders[modelId] = new AnthropicProvider({
+      cachedProviders.anthropic = new AnthropicProvider({
         apiKey: env.ANTHROPIC_API_KEY,
       });
-      return cachedProviders[modelId]!;
+      return cachedProviders.anthropic;
     }
     return null;
   };
@@ -232,17 +239,17 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       constraints = resolveConstraintsForMode(mode, paletteId);
     }
 
+    const modelConfig = modelConfigs[modelId];
     const provider = resolveProvider(modelId);
     if (!provider) {
       const missingKey =
-        modelId === "gemini-3.8-flash" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY";
+        modelConfig.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY";
       return c.json(
         { error: `${missingKey} is not configured on the server.` },
         503,
       );
     }
 
-    const modelConfig = getModelConfigs(env)[modelId];
     const abortController = new AbortController();
     const encoder = new TextEncoder();
 

@@ -573,6 +573,58 @@ describe("POST /api/draw/stream", () => {
     expect(rawSse).not.toContain("event: title");
   });
 
+  it("accepts gemini-4-hydrogen and claude-sonnet-5-5 and rejects unknown modelIds", async () => {
+    const seenModels: string[] = [];
+    const { provider } = makeScriptedProvider([
+      () => yieldText(JSON.stringify(VALID_DRAWING)),
+      () => yieldText(JSON.stringify(VALID_DRAWING)),
+    ]);
+
+    const testApp = createApp({
+      getProvider: (modelId) => {
+        seenModels.push(modelId);
+        return provider;
+      },
+    });
+
+    const res1 = await testApp.request("/api/draw/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        duelId: "sse-h",
+        modelId: "gemini-4-hydrogen",
+        prompt: "Sun",
+      }),
+    });
+    expect(res1.status).toBe(200);
+    await res1.text();
+
+    const res2 = await testApp.request("/api/draw/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        duelId: "sse-s",
+        modelId: "claude-sonnet-5-5",
+        prompt: "Sun",
+      }),
+    });
+    expect(res2.status).toBe(200);
+    await res2.text();
+
+    expect(seenModels).toEqual(["gemini-4-hydrogen", "claude-sonnet-5-5"]);
+
+    const badModel = await testApp.request("/api/draw/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        duelId: "sse-bad-model",
+        modelId: "unknown-model",
+        prompt: "Sun",
+      }),
+    });
+    expect(badModel.status).toBe(400);
+  });
+
   it("returns 400 for invalid requests and 503 when provider API key is missing", async () => {
     const testApp = createApp({
       env: {},

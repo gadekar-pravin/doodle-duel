@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MODEL_CATALOG, type PublicModelInfo } from "../../shared/models";
 import { Arena } from "./components/Arena";
 import { BenchmarkView } from "./components/BenchmarkView";
 
@@ -8,7 +9,16 @@ interface HealthResponse {
     gemini: { configured: boolean; model: string };
     anthropic: { configured: boolean; model: string };
   };
+  models?: PublicModelInfo[];
 }
+
+const FALLBACK_MODELS: PublicModelInfo[] = MODEL_CATALOG.map((spec) => ({
+  id: spec.id,
+  provider: spec.provider,
+  modelName: spec.defaultModelName,
+  displayName: spec.displayName,
+  configured: false,
+}));
 
 type ActiveTab = "arena" | "benchmark";
 
@@ -129,11 +139,7 @@ export function App() {
         ) : null}
 
         {tab === "arena" ? (
-          <Arena
-            geminiModelName={health?.providers.gemini.model ?? "gemini-3.8-flash"}
-            claudeModelName={health?.providers.anthropic.model ?? "claude-haiku-5-5"}
-            healthOk={Boolean(health?.ok)}
-          />
+          <Arena models={health?.models ?? FALLBACK_MODELS} />
         ) : (
           <BenchmarkView />
         )}

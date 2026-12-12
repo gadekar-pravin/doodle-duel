@@ -49,16 +49,28 @@ function saveScores(runId: string, scores: BlindVisualScoresMap): void {
   }
 }
 
-function deterministicFlip(seedStr: string): boolean {
+function hashSeed(seedStr: string): number {
   let hash = 2166136261;
   for (let i = 0; i < seedStr.length; i++) {
     hash ^= seedStr.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  hash ^= hash >>> 16;
-  hash = Math.imul(hash, 0x85ebca6b);
-  hash ^= hash >>> 13;
-  return ((hash >>> 16) & 1) === 1;
+  return hash >>> 0;
+}
+
+function deterministicShuffle<T>(items: readonly T[], seedStr: string): T[] {
+  const out = [...items];
+  let state = hashSeed(seedStr) || 1;
+  for (let i = out.length - 1; i > 0; i--) {
+    // Mulberry32 step for unbiased mixing across indices
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const rand = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const j = Math.floor(rand * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
 }
 
 function formatOutcomeBadge(rec: BenchmarkTaskRecord): {
@@ -245,6 +257,18 @@ export function BenchmarkView() {
     }
   };
 
+  const totalPossible = detail?.records.length ?? 0;
+  const totalScored = useMemo(() => {
+    if (!detail) return 0;
+    let count = 0;
+    for (const rec of detail.records) {
+      const key = makeVisualScoreKey(rec.taskId, rec.runIndex, rec.modelId);
+      const val = scores[key];
+      if (val === 0 || val === 1 || val === 2) count++;
+    }
+    return count;
+  }, [detail, scores]);
+
   if (loading) {
     return (
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
@@ -278,8 +302,8 @@ export function BenchmarkView() {
           <code className="rounded bg-slate-950 px-1.5 py-0.5 text-cyan-300">
             npm run benchmark
           </code>{" "}
-          in your terminal to execute all 12 baseline tasks across Gemini 3.8
-          Flash and Claude Haiku and save JSONL logs in{" "}
+          in your terminal to execute all 12 baseline tasks across the
+          configured models and save JSONL logs in{" "}
           <code className="rounded bg-slate-950 px-1.5 py-0.5 text-slate-300">
             benchmarks/results/
           </code>
@@ -288,18 +312,6 @@ export function BenchmarkView() {
       </section>
     );
   }
-
-  const totalPossible = detail?.records.length ?? 0;
-  const totalScored = useMemo(() => {
-    if (!detail) return 0;
-    let count = 0;
-    for (const rec of detail.records) {
-      const key = makeVisualScoreKey(rec.taskId, rec.runIndex, rec.modelId);
-      const val = scores[key];
-      if (val === 0 || val === 1 || val === 2) count++;
-    }
-    return count;
-  }, [detail, scores]);
 
   return (
     <div className="space-y-6">
@@ -480,15 +492,20 @@ export function BenchmarkView() {
       {/* 12-Row Side-by-Side SVG Thumbnail Gallery */}
       <section className="space-y-4">
         {groupedRows.map((row) => {
-          const defaultOrder: BenchmarkModelId[] = [
-            "gemini-3.8-flash",
-            "claude-haiku",
+          const orderedIds: BenchmarkModelId[] = [
+            ...Object.keys(detail?.meta.models ?? {}).filter(
+              (id) => id in row.byModel,
+            ),
+            ...Object.keys(row.byModel).filter(
+              (id) => !(id in (detail?.meta.models ?? {})),
+            ),
           ];
-          const order =
-            blindScoring &&
-            deterministicFlip(`${selectedRunId}:${row.taskId}:${row.runIndex}`)
-              ? ([...defaultOrder].reverse() as BenchmarkModelId[])
-              : defaultOrder;
+          const order = blindScoring
+            ? deterministicShuffle(
+                orderedIds,
+                `${selectedRunId}:${row.taskId}:${row.runIndex}`,
+              )
+            : orderedIds;
 
           return (
             <article
@@ -517,7 +534,7 @@ export function BenchmarkView() {
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {order.map((modelId, idx) => {
                   const rec = row.byModel[modelId];
-                  const slotLabel = idx === 0 ? "Option A" : "Option B";
+                  const slotLabel = `Option ${String.fromCharCode(65 + idx)}`;
                   const scoreKey = makeVisualScoreKey(
                     row.taskId,
                     row.runIndex,
@@ -553,7 +570,7 @@ export function BenchmarkView() {
                         <span className="font-semibold text-slate-200">
                           {blindScoring
                             ? slotLabel
-                            : detail?.meta.models[modelId].displayName ?? modelId}
+                            : detail?.meta.models[modelId]?.displayName ?? modelId}
                         </span>
                         {!blindScoring ? (
                           <div className="flex items-center gap-2">

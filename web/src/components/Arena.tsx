@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  getModelCatalogSpec,
+  pickRandomDistinctPair,
+  type ModelId,
+  type PublicModelInfo,
+} from "../../../shared/models";
+import {
   PALETTES,
   PRESET_PROMPTS,
   resolveConstraintsForMode,
@@ -7,7 +13,6 @@ import {
 } from "../../../shared/tasks";
 import {
   useDrawStream,
-  type ModelId,
   type ModelStreamState,
   type PreviewShapeEntry,
 } from "../hooks/useDrawStream";
@@ -17,19 +22,16 @@ import { SvgCanvas } from "./SvgCanvas";
 const VOTES_STORAGE_KEY = "doodle-duel:blind-votes:v1";
 
 type VoteChoice = ModelId | "tie";
+type MatchupMode = "random" | "manual";
 
 interface BlindVoteRecord {
   duelId: string;
   prompt: string;
   mode: GameMode;
   winner: VoteChoice;
+  participants?: [ModelId, ModelId];
   votedAt: string;
 }
-
-const MODEL_LABELS: Record<ModelId, string> = {
-  "gemini-3.8-flash": "Gemini 3.8 Flash",
-  "claude-haiku": "Claude Haiku",
-};
 
 function loadVotes(): BlindVoteRecord[] {
   try {
@@ -77,75 +79,91 @@ const DEFAULT_SLOT_VIEW: SlotViewState = {
 };
 
 interface ArenaProps {
-  geminiModelName: string;
-  claudeModelName: string;
-  healthOk: boolean;
+  models: readonly PublicModelInfo[];
 }
 
-export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps) {
+export function Arena({ models }: ArenaProps) {
+  const enabledModels = useMemo(
+    () => models.filter((m) => m.configured),
+    [models],
+  );
+  const canDuel = enabledModels.length >= 2;
+
   const [mode, setMode] = useState<GameMode>("free_draw");
   const [paletteId, setPaletteId] = useState<string>(PALETTES[0]!.id);
   const [blindMode, setBlindMode] = useState<boolean>(true);
+  const [matchupMode, setMatchupMode] = useState<MatchupMode>("random");
+  const [manualModelA, setManualModelA] = useState<ModelId>(
+    models[0]?.id ?? "gemini-3.8-flash",
+  );
+  const [manualModelB, setManualModelB] = useState<ModelId>(
+    models[2]?.id ?? "claude-haiku",
+  );
   const [prompt, setPrompt] = useState<string>(PRESET_PROMPTS[0]!.prompt);
 
   const [duelId, setDuelId] = useState<string | null>(null);
   const [activePrompt, setActivePrompt] = useState<string>("");
   const [activeMode, setActiveMode] = useState<GameMode>("free_draw");
-  const [slotOrder, setSlotOrder] = useState<[ModelId, ModelId]>([
-    "gemini-3.8-flash",
-    "claude-haiku",
-  ]);
+  const [activePair, setActivePair] = useState<[PublicModelInfo, PublicModelInfo]>(
+    () => [models[0]!, models[2] ?? models[1] ?? models[0]!],
+  );
   const [revealed, setRevealed] = useState<boolean>(false);
   const [currentDuelVote, setCurrentDuelVote] = useState<VoteChoice | null>(null);
   const [votes, setVotes] = useState<BlindVoteRecord[]>(() => loadVotes());
 
-  const [slotViews, setSlotViews] = useState<Record<ModelId, SlotViewState>>({
-    "gemini-3.8-flash": DEFAULT_SLOT_VIEW,
-    "claude-haiku": DEFAULT_SLOT_VIEW,
-  });
+  const [slotViews, setSlotViews] = useState<[SlotViewState, SlotViewState]>([
+    DEFAULT_SLOT_VIEW,
+    DEFAULT_SLOT_VIEW,
+  ]);
 
-  const geminiStream = useDrawStream();
-  const claudeStream = useDrawStream();
+  const slotAStream = useDrawStream();
+  const slotBStream = useDrawStream();
+  const slotStreams: [ModelStreamState, ModelStreamState] = [
+    slotAStream.state,
+    slotBStream.state,
+  ];
 
-  const streamsByModel: Record<ModelId, ModelStreamState> = {
-    "gemini-3.8-flash": geminiStream.state,
-    "claude-haiku": claudeStream.state,
-  };
-
-  // Auto-advance viewedAttempt to 2 when a model enters Attempt 2
+  // Keep manual selections pointed at enabled distinct models once health loads
   useEffect(() => {
-    if (geminiStream.state.currentAttempt === 2 || geminiStream.state.attempt2) {
+    if (enabledModels.length < 2) return;
+    const enabledIds = new Set(enabledModels.map((m) => m.id));
+    if (!enabledIds.has(manualModelA) || !enabledIds.has(manualModelB) || manualModelA === manualModelB) {
+      setManualModelA(enabledModels[0]!.id);
+      setManualModelB(enabledModels[1]!.id);
+    }
+  }, [enabledModels, manualModelA, manualModelB]);
+
+  // Keep idle pair labels in sync with loaded models before first duel
+  useEffect(() => {
+    if (duelId !== null || enabledModels.length < 2) return;
+    const first =
+      enabledModels.find((m) => m.id === manualModelA) ?? enabledModels[0]!;
+    const second =
+      enabledModels.find((m) => m.id === manualModelB && m.id !== first.id) ??
+      enabledModels.find((m) => m.id !== first.id)!;
+    setActivePair([first, second]);
+  }, [duelId, enabledModels, manualModelA, manualModelB]);
+
+  // Auto-advance viewedAttempt to 2 when either slot enters Attempt 2
+  useEffect(() => {
+    if (slotAStream.state.currentAttempt === 2 || slotAStream.state.attempt2) {
       setSlotViews((prev) =>
-        prev["gemini-3.8-flash"].viewedAttempt === 2
+        prev[0].viewedAttempt === 2
           ? prev
-          : {
-              ...prev,
-              "gemini-3.8-flash": {
-                ...prev["gemini-3.8-flash"],
-                viewedAttempt: 2,
-                scrubCount: null,
-              },
-            },
+          : [{ ...prev[0], viewedAttempt: 2, scrubCount: null }, prev[1]],
       );
     }
-  }, [geminiStream.state.currentAttempt, geminiStream.state.attempt2]);
+  }, [slotAStream.state.currentAttempt, slotAStream.state.attempt2]);
 
   useEffect(() => {
-    if (claudeStream.state.currentAttempt === 2 || claudeStream.state.attempt2) {
+    if (slotBStream.state.currentAttempt === 2 || slotBStream.state.attempt2) {
       setSlotViews((prev) =>
-        prev["claude-haiku"].viewedAttempt === 2
+        prev[1].viewedAttempt === 2
           ? prev
-          : {
-              ...prev,
-              "claude-haiku": {
-                ...prev["claude-haiku"],
-                viewedAttempt: 2,
-                scrubCount: null,
-              },
-            },
+          : [prev[0], { ...prev[1], viewedAttempt: 2, scrubCount: null }],
       );
     }
-  }, [claudeStream.state.currentAttempt, claudeStream.state.attempt2]);
+  }, [slotBStream.state.currentAttempt, slotBStream.state.attempt2]);
 
   const activeConstraints = useMemo(
     () => resolveConstraintsForMode(mode, paletteId),
@@ -153,46 +171,51 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
   );
 
   const anyStreaming =
-    isStreamActive(geminiStream.state.status) ||
-    isStreamActive(claudeStream.state.status);
+    isStreamActive(slotAStream.state.status) ||
+    isStreamActive(slotBStream.state.status);
   const bothDone =
     duelId !== null &&
-    isStreamDone(geminiStream.state.status) &&
-    isStreamDone(claudeStream.state.status);
+    isStreamDone(slotAStream.state.status) &&
+    isStreamDone(slotBStream.state.status);
 
   const hideIdentities = blindMode && !revealed && duelId !== null;
 
   const startDuel = (targetPrompt: string) => {
     const trimmed = targetPrompt.trim();
-    if (!trimmed) return;
+    if (!trimmed || enabledModels.length < 2) return;
+
+    let pair: [PublicModelInfo, PublicModelInfo];
+    if (matchupMode === "random") {
+      pair = pickRandomDistinctPair(enabledModels);
+    } else {
+      const mA =
+        enabledModels.find((m) => m.id === manualModelA) ?? enabledModels[0]!;
+      const mB =
+        enabledModels.find((m) => m.id === manualModelB && m.id !== mA.id) ??
+        enabledModels.find((m) => m.id !== mA.id)!;
+      pair = blindMode && Math.random() < 0.5 ? [mB, mA] : [mA, mB];
+    }
 
     const nextDuelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const nextOrder: [ModelId, ModelId] =
-      blindMode && Math.random() < 0.5
-        ? ["claude-haiku", "gemini-3.8-flash"]
-        : ["gemini-3.8-flash", "claude-haiku"];
 
     setDuelId(nextDuelId);
     setActivePrompt(trimmed);
     setActiveMode(mode);
-    setSlotOrder(nextOrder);
+    setActivePair(pair);
     setRevealed(!blindMode);
     setCurrentDuelVote(null);
-    setSlotViews({
-      "gemini-3.8-flash": DEFAULT_SLOT_VIEW,
-      "claude-haiku": DEFAULT_SLOT_VIEW,
-    });
+    setSlotViews([DEFAULT_SLOT_VIEW, DEFAULT_SLOT_VIEW]);
 
-    geminiStream.start({
+    slotAStream.start({
       duelId: nextDuelId,
-      modelId: "gemini-3.8-flash",
+      modelId: pair[0].id,
       prompt: trimmed,
       mode,
       paletteId,
     });
-    claudeStream.start({
+    slotBStream.start({
       duelId: nextDuelId,
-      modelId: "claude-haiku",
+      modelId: pair[1].id,
       prompt: trimmed,
       mode,
       paletteId,
@@ -205,8 +228,8 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
   };
 
   const handleCancel = () => {
-    geminiStream.cancel();
-    claudeStream.cancel();
+    slotAStream.cancel();
+    slotBStream.cancel();
   };
 
   const handleVote = (winner: VoteChoice) => {
@@ -216,6 +239,7 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
       prompt: activePrompt,
       mode: activeMode,
       winner,
+      participants: [activePair[0].id, activePair[1].id],
       votedAt: new Date().toISOString(),
     };
     const nextVotes = [record, ...votes];
@@ -230,31 +254,49 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
     saveVotes([]);
   };
 
-  const tally = useMemo(() => {
-    let gemini = 0;
-    let claude = 0;
-    let ties = 0;
-    for (const v of votes) {
-      if (v.winner === "gemini-3.8-flash") gemini++;
-      else if (v.winner === "claude-haiku") claude++;
-      else ties++;
+  const handleSelectManualA = (nextId: ModelId) => {
+    if (nextId === manualModelB) {
+      setManualModelB(manualModelA);
     }
-    return { gemini, claude, ties };
-  }, [votes]);
-
-  const updateSlotView = (
-    modelId: ModelId,
-    patch: Partial<SlotViewState>,
-  ) => {
-    setSlotViews((prev) => ({
-      ...prev,
-      [modelId]: { ...prev[modelId], ...patch },
-    }));
+    setManualModelA(nextId);
   };
 
-  const modelSublabels: Record<ModelId, string> = {
-    "gemini-3.8-flash": geminiModelName,
-    "claude-haiku": claudeModelName,
+  const handleSelectManualB = (nextId: ModelId) => {
+    if (nextId === manualModelA) {
+      setManualModelA(manualModelB);
+    }
+    setManualModelB(nextId);
+  };
+
+  const tally = useMemo(() => {
+    const byModel = new Map<string, number>();
+    let ties = 0;
+    for (const v of votes) {
+      if (v.winner === "tie") {
+        ties++;
+      } else {
+        byModel.set(v.winner, (byModel.get(v.winner) ?? 0) + 1);
+      }
+    }
+    const items = [...byModel.entries()]
+      .map(([id, wins]) => ({
+        id,
+        label:
+          models.find((m) => m.id === id)?.displayName ??
+          getModelCatalogSpec(id)?.displayName ??
+          id,
+        wins,
+      }))
+      .sort((a, b) => b.wins - a.wins);
+    return { items, ties };
+  }, [votes, models]);
+
+  const updateSlotView = (slotIdx: 0 | 1, patch: Partial<SlotViewState>) => {
+    setSlotViews((prev) =>
+      slotIdx === 0
+        ? [{ ...prev[0], ...patch }, prev[1]]
+        : [prev[0], { ...prev[1], ...patch }],
+    );
   };
 
   return (
@@ -306,16 +348,23 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
             </label>
 
             {votes.length > 0 ? (
-              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-[11px] text-slate-300">
-                <span className="font-semibold text-cyan-300">
-                  Gemini {tally.gemini}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="font-semibold text-fuchsia-300">
-                  Claude {tally.claude}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="text-slate-400">Ties {tally.ties}</span>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-[11px] text-slate-300">
+                {tally.items.map((item, idx) => (
+                  <span key={item.id} className="inline-flex items-center gap-1.5">
+                    {idx > 0 ? <span className="text-slate-600">·</span> : null}
+                    <span className="font-semibold text-cyan-300">
+                      {item.label} {item.wins}
+                    </span>
+                  </span>
+                ))}
+                {tally.ties > 0 ? (
+                  <>
+                    {tally.items.length > 0 ? (
+                      <span className="text-slate-600">·</span>
+                    ) : null}
+                    <span className="text-slate-400">Ties {tally.ties}</span>
+                  </>
+                ) : null}
                 <button
                   type="button"
                   onClick={handleClearVotes}
@@ -327,6 +376,82 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
               </div>
             ) : null}
           </div>
+        </div>
+
+        {/* Matchup selector: Random 2 distinct models vs Manual pick */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Roster
+          </span>
+          <button
+            type="button"
+            aria-pressed={matchupMode === "random"}
+            onClick={() => setMatchupMode("random")}
+            className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+              matchupMode === "random"
+                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200"
+                : "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
+            }`}
+          >
+            Random 2 Models ({enabledModels.length} pool)
+          </button>
+          <button
+            type="button"
+            aria-pressed={matchupMode === "manual"}
+            onClick={() => setMatchupMode("manual")}
+            className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+              matchupMode === "manual"
+                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200"
+                : "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
+            }`}
+          >
+            Pick Models
+          </button>
+
+          {matchupMode === "random" ? (
+            <span className="text-[11px] text-slate-400">
+              Picks any 2 distinct models from{" "}
+              {enabledModels.length > 0
+                ? enabledModels.map((m) => m.displayName).join(", ")
+                : models.map((m) => m.displayName).join(", ")}
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label htmlFor="manual-model-a" className="sr-only">
+                Model A
+              </label>
+              <select
+                id="manual-model-a"
+                value={manualModelA}
+                onChange={(e) => handleSelectManualA(e.target.value as ModelId)}
+                disabled={!canDuel}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
+              >
+                {enabledModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} ({m.modelName})
+                  </option>
+                ))}
+              </select>
+              <span className="text-slate-500 font-semibold">vs</span>
+              <label htmlFor="manual-model-b" className="sr-only">
+                Model B
+              </label>
+              <select
+                id="manual-model-b"
+                value={manualModelB}
+                onChange={(e) => handleSelectManualB(e.target.value as ModelId)}
+                disabled={!canDuel}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
+              >
+                {enabledModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} ({m.modelName})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Palette selector when Palette Lock is active */}
@@ -401,7 +526,7 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              disabled={!prompt.trim() || !healthOk}
+              disabled={!prompt.trim() || !canDuel}
               className="w-full sm:w-auto rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {anyStreaming ? "Restart Duel" : "Duel!"}
@@ -453,10 +578,11 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
 
       {/* Dual-Canvas Arena Grid */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {slotOrder.map((modelId, slotIdx) => {
+        {([0, 1] as const).map((slotIdx) => {
           const slotLetter = slotIdx === 0 ? "A" : "B";
-          const stream = streamsByModel[modelId];
-          const view = slotViews[modelId];
+          const modelInfo = activePair[slotIdx];
+          const stream = slotStreams[slotIdx];
+          const view = slotViews[slotIdx];
           const isStreaming = isStreamActive(stream.status);
 
           const activeSnapshot =
@@ -485,7 +611,6 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
               ? Math.min(view.scrubCount, displayedShapes.length)
               : displayedShapes.length;
 
-          // Red outline on offending shapes when inspecting a failed attempt
           const errorShapeIndices = new Set<number>();
           if (activeSnapshot && activeSnapshot.status === "validation_failed") {
             for (const err of activeSnapshot.errors) {
@@ -495,15 +620,22 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
             }
           }
 
+          const isIdleRandom = duelId === null && matchupMode === "random";
           const headerTitle = hideIdentities
             ? `Model ${slotLetter} (Hidden)`
-            : MODEL_LABELS[modelId];
-          const headerSub = hideIdentities ? "Blind Arena" : modelSublabels[modelId];
-          const isWinner = revealed && currentDuelVote === modelId;
+            : isIdleRandom
+              ? `Model ${slotLetter} (Random on Duel)`
+              : modelInfo.displayName;
+          const headerSub = hideIdentities
+            ? "Blind Arena"
+            : isIdleRandom
+              ? `Drawn from ${enabledModels.length || models.length} models`
+              : modelInfo.modelName;
+          const isWinner = revealed && currentDuelVote === modelInfo.id;
 
           return (
             <article
-              key={`${slotLetter}-${modelId}`}
+              key={`slot-${slotLetter}`}
               className={`flex flex-col gap-3 rounded-xl border p-4 transition-colors ${
                 isWinner
                   ? "border-emerald-500/60 bg-slate-900/90"
@@ -555,7 +687,7 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
                 errorShapeIndices={errorShapeIndices}
                 highlightedIndex={view.hoveredIndex}
                 onHoverShape={(idx) =>
-                  updateSlotView(modelId, { hoveredIndex: idx })
+                  updateSlotView(slotIdx, { hoveredIndex: idx })
                 }
                 animatePopIn={isStreaming}
                 emptyLabel={
@@ -570,11 +702,11 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
               />
 
               <InspectorStrip
-                key={`${duelId ?? "idle"}-${slotLetter}-${modelId}`}
+                key={`${duelId ?? "idle"}-${slotLetter}-${modelInfo.id}`}
                 stream={stream}
                 viewedAttempt={view.viewedAttempt}
                 onSelectAttempt={(attempt) =>
-                  updateSlotView(modelId, {
+                  updateSlotView(slotIdx, {
                     viewedAttempt: attempt,
                     scrubCount: null,
                   })
@@ -584,21 +716,25 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
                 displayedTitle={displayedTitle}
                 scrubCount={effectiveScrubCount}
                 onScrubChange={(count) =>
-                  updateSlotView(modelId, { scrubCount: count })
+                  updateSlotView(slotIdx, { scrubCount: count })
                 }
                 highlightedIndex={view.hoveredIndex}
                 onHoverShape={(idx) =>
-                  updateSlotView(modelId, { hoveredIndex: idx })
+                  updateSlotView(slotIdx, { hoveredIndex: idx })
                 }
                 hideMetrics={hideIdentities}
-                exportBaseName={hideIdentities ? `model-${slotLetter.toLowerCase()}` : modelId}
+                exportBaseName={
+                  hideIdentities
+                    ? `model-${slotLetter.toLowerCase()}`
+                    : modelInfo.id
+                }
               />
 
               {/* Blind Mode Vote Button per card */}
               {hideIdentities && bothDone ? (
                 <button
                   type="button"
-                  onClick={() => handleVote(modelId)}
+                  onClick={() => handleVote(modelInfo.id)}
                   className="w-full rounded-lg border border-cyan-500/40 bg-cyan-500/15 py-2 text-xs font-bold text-cyan-200 transition-colors hover:bg-cyan-500/25"
                 >
                   Vote Model {slotLetter}
@@ -613,7 +749,7 @@ export function Arena({ geminiModelName, claudeModelName, healthOk }: ArenaProps
       {hideIdentities && bothDone ? (
         <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
           <span className="text-xs text-slate-300">
-            Vote to reveal model identities &amp; live metrics:
+            Vote to reveal which 2 models drew these &amp; show live metrics:
           </span>
           <button
             type="button"
