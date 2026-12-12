@@ -109,7 +109,9 @@ export function App() {
     }`;
 
   return (
-    <div className="min-h-screen">
+    <div
+      className={`min-h-screen ${tab === "arena" ? "fit:flex fit:h-dvh fit:flex-col" : ""}`}
+    >
       <header className="z-20 border-b border-line bg-ink md:sticky md:top-0">
         <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 py-3">
           <div className="flex items-baseline gap-3.5">
@@ -154,7 +156,11 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1320px] space-y-5 px-6 pt-5 pb-12">
+      <main
+        className={`mx-auto w-full max-w-[1320px] space-y-5 px-6 pt-5 pb-12 ${
+          tab === "arena" ? "fit:flex fit:min-h-0 fit:flex-1 fit:flex-col fit:pt-4 fit:pb-4" : ""
+        }`}
+      >
         {healthError ? (
           <div
             role="alert"

@@ -18,7 +18,7 @@ import {
 import type { BlindVoteRecord, VoteChoice } from "../hooks/useVoteRecord";
 import {
   CORNER_BG,
-  CORNER_BORDER,
+  CORNER_OUTLINE,
   computeTapeStats,
   describeStatus,
   formatCost,
@@ -69,7 +69,7 @@ function VsMark({ size }: { size: "lg" | "md" }) {
     <div
       aria-hidden="true"
       className={`flex -skew-x-[8deg] justify-center font-display leading-[0.9] ${
-        size === "lg" ? "text-[120px]" : "text-[96px]"
+        size === "lg" ? "text-[120px] fit:text-[88px]" : "text-[96px] fit:text-[64px]"
       }`}
     >
       <span className="text-corner-a">V</span>
@@ -92,14 +92,14 @@ const TAPE_ROWS: { label: string; format: (s: TapeStats) => string }[] = [
 function TaleOfTheTape({ stats }: { stats: [TapeStats, TapeStats] }) {
   return (
     <div>
-      <h2 className="mb-2.5 text-center font-display text-2xl font-normal uppercase tracking-[0.05em]">
+      <h2 className="mb-2.5 text-center font-display text-2xl font-normal uppercase tracking-[0.05em] fit:mb-1.5 fit:text-xl">
         Tale of the tape
       </h2>
       <dl className="border-b border-line-strong">
         {TAPE_ROWS.map((row) => (
           <div
             key={row.label}
-            className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 border-t border-line-strong py-3"
+            className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 border-t border-line-strong py-3 fit:py-2"
           >
             <dd className="m-0 font-mono text-[15px] font-semibold text-corner-a tabular-nums">
               {row.format(stats[0])}
@@ -149,6 +149,10 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
   );
   const [revealed, setRevealed] = useState<boolean>(false);
   const [currentDuelVote, setCurrentDuelVote] = useState<VoteChoice | null>(null);
+  // Setup collapses to a one-line bar once a duel starts, freeing height for the canvases
+  const [setupOpen, setSetupOpen] = useState<boolean>(true);
+  // At most one inspector drawer open at a time; it opens on the side away from its card
+  const [inspectSlot, setInspectSlot] = useState<0 | 1 | null>(null);
 
   const [slotViews, setSlotViews] = useState<[SlotViewState, SlotViewState]>([
     DEFAULT_SLOT_VIEW,
@@ -250,6 +254,8 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
     setRevealed(!blindMode);
     setCurrentDuelVote(null);
     setSlotViews([DEFAULT_SLOT_VIEW, DEFAULT_SLOT_VIEW]);
+    setSetupOpen(false);
+    setInspectSlot(null);
 
     slotAStream.start({
       duelId: nextDuelId,
@@ -345,15 +351,68 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
       showTape={showTape}
       tapeStats={tapeStats}
       rulesConstraints={rulesConstraints}
-      onTie={() => handleVote("tie")}
+      voteIds={[activePair[0].id, activePair[1].id]}
+      hideIdentities={hideIdentities}
+      onVote={handleVote}
       onReveal={() => setRevealed(true)}
     />
   );
 
+  const showFullSetup = duelId === null || setupOpen;
+  const setupSummary = [
+    MODES.find((m) => m.id === mode)?.label,
+    mode === "palette_lock" ? PALETTES.find((p) => p.id === paletteId)?.name : null,
+    matchupMode === "random"
+      ? `Random 2 of ${enabledModels.length || models.length}`
+      : "Picked models",
+    blindMode ? "Blind" : "Open",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <div>
-      {/* Duel setup */}
-      <section aria-label="Duel setup" className="flex flex-col gap-3.5">
+    <div className="fit:flex fit:min-h-0 fit:flex-1 fit:flex-col">
+      {/* Duel setup: full controls before the first duel, else a one-line bar */}
+      {showFullSetup ? null : (
+        <section
+          aria-label="Duel setup"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-line bg-panel px-4 py-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => setSetupOpen(true)}
+            aria-expanded={false}
+            className="min-h-11 cursor-pointer border border-line-strong px-3.5 font-semibold text-paper hover:border-paper"
+          >
+            Edit setup
+          </button>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs uppercase tracking-[0.08em] text-muted">
+            {setupSummary}
+          </span>
+          <button
+            type="button"
+            onClick={() => startDuel(prompt)}
+            disabled={!prompt.trim() || !canDuel}
+            className="min-h-11 cursor-pointer bg-paper px-5 font-display text-lg uppercase tracking-[0.05em] text-ink hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {anyStreaming ? "Restart duel" : "Rematch"}
+          </button>
+          {anyStreaming ? (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="min-h-11 cursor-pointer border border-coral px-4 font-display text-lg uppercase tracking-[0.05em] text-coral hover:bg-coral/10"
+            >
+              Stop
+            </button>
+          ) : null}
+        </section>
+      )}
+      <section
+        aria-label="Duel setup"
+        hidden={!showFullSetup}
+        className="flex flex-col gap-3.5"
+      >
         <form onSubmit={handleSubmit} className="flex flex-wrap gap-2.5">
           <label htmlFor="duel-prompt" className="sr-only">
             Drawing prompt
@@ -383,6 +442,16 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
               className="h-14 cursor-pointer border border-coral bg-transparent px-[22px] font-display text-xl uppercase tracking-[0.05em] text-coral hover:bg-coral/10"
             >
               Stop
+            </button>
+          ) : null}
+          {duelId !== null ? (
+            <button
+              type="button"
+              onClick={() => setSetupOpen(false)}
+              aria-expanded={true}
+              className="h-14 cursor-pointer px-3 text-sm text-muted underline hover:text-paper"
+            >
+              Hide setup
             </button>
           ) : null}
         </form>
@@ -551,7 +620,7 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
       </section>
 
       {/* Bout headline */}
-      <div className="mt-[30px] mb-5 flex flex-col gap-2">
+      <div className="mt-[30px] mb-5 flex flex-col gap-2 fit:mt-4 fit:mb-3 fit:gap-1">
         <p className="m-0 flex items-center gap-2.5 font-mono text-xs uppercase tracking-[0.1em] text-muted">
           {anyStreaming ? (
             <span
@@ -561,13 +630,19 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
           ) : null}
           {kicker}
         </p>
-        <h1 className="m-0 font-display text-[clamp(34px,5vw,64px)] leading-[1.02] font-normal tracking-[0.01em] text-balance uppercase">
+        <h1
+          title={activePrompt || prompt}
+          className="m-0 font-display text-[clamp(34px,5vw,64px)] leading-[1.02] font-normal tracking-[0.01em] text-balance uppercase fit:line-clamp-1 fit:text-[clamp(28px,3vw,44px)]"
+        >
           {activePrompt || prompt || "Untitled bout"}
         </h1>
       </div>
 
       {/* Arena */}
-      <section aria-label="Arena" className="flex flex-wrap items-stretch gap-6">
+      <section
+        aria-label="Arena"
+        className="flex flex-wrap items-stretch gap-6 fit:grid fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,4fr)_minmax(240px,1.6fr)_minmax(0,4fr)] fit:grid-rows-[auto_minmax(0,1fr)_auto] fit:gap-y-0"
+      >
         {([0, "center", 1] as const).map((slotIdx) => {
           if (slotIdx === "center") return centerColumn;
           const letter = slotLetter(slotIdx);
@@ -629,8 +704,10 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
           return (
             <article
               key={`slot-${letter}`}
-              className={`flex min-w-0 flex-[4_1_420px] flex-col bg-panel ${
-                isWinner ? `border-[3px] ${CORNER_BORDER[corner]}` : "border border-line"
+              className={`flex min-w-0 flex-[4_1_420px] flex-col bg-panel fit:row-span-3 fit:grid fit:min-h-0 fit:grid-rows-subgrid ${
+                isWinner
+                  ? `border border-line outline-[3px] -outline-offset-[3px] outline-solid ${CORNER_OUTLINE[corner]}`
+                  : "border border-line"
               }`}
             >
               <header
@@ -667,72 +744,63 @@ export function Arena({ models, onRecordVote }: ArenaProps) {
                 )}
               </header>
 
-              <div className="px-5 pt-5">
-                <SvgCanvas
-                  shapes={displayedShapes}
-                  background={displayedBackground}
-                  title={displayedTitle}
-                  visibleCount={effectiveScrubCount}
-                  errorShapeIndices={errorShapeIndices}
-                  highlightedIndex={view.hoveredIndex}
-                  onHoverShape={(idx) =>
-                    updateSlotView(slotIdx, { hoveredIndex: idx })
-                  }
-                  animatePopIn={isStreaming}
-                  emptyLabel={
-                    stream.status === "streaming_1"
-                      ? "Thinking & streaming shapes..."
-                      : stream.status === "retrying_2"
-                        ? "Retrying with validation feedback..."
-                        : stream.status === "provider_error"
-                          ? "Provider error"
-                          : "Press Duel! to start"
-                  }
-                />
-              </div>
-
-              <div className="flex flex-grow flex-col gap-3.5 px-5 pt-4 pb-5">
-                <InspectorStrip
-                  key={`${duelId ?? "idle"}-${letter}-${modelInfo.id}`}
-                  corner={corner}
-                  stream={stream}
-                  viewedAttempt={view.viewedAttempt}
-                  onSelectAttempt={(attempt) =>
-                    updateSlotView(slotIdx, {
-                      viewedAttempt: attempt,
-                      scrubCount: null,
-                    })
-                  }
-                  displayedShapes={displayedShapes}
-                  displayedBackground={displayedBackground}
-                  displayedTitle={displayedTitle}
-                  scrubCount={effectiveScrubCount}
-                  onScrubChange={(count) =>
-                    updateSlotView(slotIdx, { scrubCount: count })
-                  }
-                  highlightedIndex={view.hoveredIndex}
-                  onHoverShape={(idx) =>
-                    updateSlotView(slotIdx, { hoveredIndex: idx })
-                  }
-                  hideMetrics={hideIdentities}
-                  showLiveStream={showLiveStream}
-                  exportBaseName={
-                    hideIdentities
-                      ? `model-${letter.toLowerCase()}`
-                      : modelInfo.id
-                  }
-                />
-
-                {awaitingVote ? (
-                  <button
-                    type="button"
-                    onClick={() => handleVote(modelInfo.id)}
-                    className={`mt-auto flex min-h-[72px] cursor-pointer items-center justify-center font-display text-[32px] tracking-[0.05em] uppercase text-ink hover:brightness-110 ${CORNER_BG[corner]}`}
-                  >
-                    Vote {letter}
-                  </button>
-                ) : null}
-              </div>
+              <InspectorStrip
+                key={`${duelId ?? "idle"}-${letter}-${modelInfo.id}`}
+                corner={corner}
+                stream={stream}
+                viewedAttempt={view.viewedAttempt}
+                onSelectAttempt={(attempt) =>
+                  updateSlotView(slotIdx, {
+                    viewedAttempt: attempt,
+                    scrubCount: null,
+                  })
+                }
+                displayedShapes={displayedShapes}
+                displayedBackground={displayedBackground}
+                displayedTitle={displayedTitle}
+                scrubCount={effectiveScrubCount}
+                onScrubChange={(count) =>
+                  updateSlotView(slotIdx, { scrubCount: count })
+                }
+                highlightedIndex={view.hoveredIndex}
+                onHoverShape={(idx) =>
+                  updateSlotView(slotIdx, { hoveredIndex: idx })
+                }
+                hideMetrics={hideIdentities}
+                showLiveStream={showLiveStream}
+                inspectOpen={inspectSlot === slotIdx}
+                onInspectOpenChange={(open) =>
+                  setInspectSlot(open ? slotIdx : null)
+                }
+                exportBaseName={
+                  hideIdentities
+                    ? `model-${letter.toLowerCase()}`
+                    : modelInfo.id
+                }
+                canvas={
+                  <SvgCanvas
+                    shapes={displayedShapes}
+                    background={displayedBackground}
+                    title={displayedTitle}
+                    visibleCount={effectiveScrubCount}
+                    errorShapeIndices={errorShapeIndices}
+                    highlightedIndex={view.hoveredIndex}
+                    onHoverShape={(idx) =>
+                      updateSlotView(slotIdx, { hoveredIndex: idx })
+                    }
+                    animatePopIn={isStreaming}
+                    emptyLabel={
+                      stream.status === "streaming_1"
+                        ? "Thinking & streaming shapes..."
+                        : stream.status === "retrying_2"
+                          ? "Retrying with validation feedback..."
+                          : stream.status === "provider_error"
+                            ? "Provider error"
+                            : "Press Duel! to start"
+                    }
+                  />
+                }
+              />
             </article>
           );
         })}
@@ -746,19 +814,23 @@ function CenterColumn({
   showTape,
   tapeStats,
   rulesConstraints,
-  onTie,
+  voteIds,
+  hideIdentities,
+  onVote,
   onReveal,
 }: {
   awaitingVote: boolean;
   showTape: boolean;
   tapeStats: [TapeStats, TapeStats];
   rulesConstraints: ReturnType<typeof resolveConstraintsForMode>;
-  onTie: () => void;
+  voteIds: [ModelId, ModelId];
+  hideIdentities: boolean;
+  onVote: (choice: VoteChoice) => void;
   onReveal: () => void;
 }) {
   return (
         <div
-          className={`flex min-w-0 flex-col justify-center gap-6 py-2 ${
+          className={`flex min-w-0 flex-col justify-center gap-6 py-2 fit:row-span-3 fit:min-h-0 fit:gap-4 fit:overflow-y-auto ${
             showTape ? "flex-[1_1_280px] items-stretch" : "flex-[1_1_180px] items-center"
           }`}
         >
@@ -772,9 +844,19 @@ function CenterColumn({
                 <p className="m-0 text-sm text-muted">
                   Voting reveals both models and their metrics.
                 </p>
+                {(["a", "b"] as const).map((corner, idx) => (
+                  <button
+                    key={corner}
+                    type="button"
+                    onClick={() => onVote(voteIds[idx]!)}
+                    className={`flex min-h-14 w-full cursor-pointer items-center justify-center font-display text-[28px] tracking-[0.05em] uppercase text-ink hover:brightness-110 ${CORNER_BG[corner]}`}
+                  >
+                    Vote {corner.toUpperCase()}
+                  </button>
+                ))}
                 <button
                   type="button"
-                  onClick={onTie}
+                  onClick={() => onVote("tie")}
                   className="min-h-12 w-full cursor-pointer border-2 border-paper bg-transparent px-4 font-display text-lg tracking-[0.05em] uppercase text-paper hover:bg-paper hover:text-ink"
                 >
                   It&apos;s a tie
@@ -807,6 +889,11 @@ function CenterColumn({
                   <li>viewBox 400×400</li>
                   <li>3-stage validator</li>
                   <li>Max 1 retry</li>
+                  {hideIdentities ? (
+                    <li className="font-mono text-xs font-normal text-muted">
+                      Metrics hidden until reveal
+                    </li>
+                  ) : null}
                   {rulesConstraints.allowedPalette ? (
                     <li className="flex flex-col items-center gap-1.5">
                       Palette lock

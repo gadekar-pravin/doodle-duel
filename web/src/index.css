@@ -7,6 +7,9 @@
 @import "@fontsource/jetbrains-mono/latin-600.css";
 @import "tailwindcss";
 
+/* Screens big enough for the Arena to fit without page scrolling */
+@custom-variant fit (@media (min-width: 75rem) and (min-height: 720px));
+
 /* Fight-card design tokens */
 @theme {
   --font-sans: "Barlow", "Segoe UI", sans-serif;

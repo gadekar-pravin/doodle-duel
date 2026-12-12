@@ -19,6 +19,10 @@ export const CORNER_BORDER: Record<Corner, string> = {
   a: "border-corner-a",
   b: "border-corner-b",
 };
+export const CORNER_OUTLINE: Record<Corner, string> = {
+  a: "outline-corner-a",
+  b: "outline-corner-b",
+};
 export const CORNER_ACCENT: Record<Corner, string> = {
   a: "accent-corner-a",
   b: "accent-corner-b",
