@@ -92,6 +92,7 @@ export function Arena({ models }: ArenaProps) {
   const [mode, setMode] = useState<GameMode>("free_draw");
   const [paletteId, setPaletteId] = useState<string>(PALETTES[0]!.id);
   const [blindMode, setBlindMode] = useState<boolean>(true);
+  const [showLiveStream, setShowLiveStream] = useState<boolean>(true);
   const [matchupMode, setMatchupMode] = useState<MatchupMode>("random");
   const [manualModelA, setManualModelA] = useState<ModelId>(
     models[0]?.id ?? "gemini-3.8-flash",
@@ -333,6 +334,16 @@ export function Arena({ models }: ArenaProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
+              <input
+                type="checkbox"
+                checked={showLiveStream}
+                onChange={(e) => setShowLiveStream(e.target.checked)}
+                className="h-4 w-4 rounded"
+              />
+              <span>Live Stream</span>
+            </label>
+
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
               <input
                 type="checkbox"
@@ -723,6 +734,7 @@ export function Arena({ models }: ArenaProps) {
                   updateSlotView(slotIdx, { hoveredIndex: idx })
                 }
                 hideMetrics={hideIdentities}
+                showLiveStream={showLiveStream}
                 exportBaseName={
                   hideIdentities
                     ? `model-${slotLetter.toLowerCase()}`

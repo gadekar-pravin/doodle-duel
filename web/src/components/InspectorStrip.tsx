@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   AttemptSnapshot,
   ModelStreamState,
@@ -18,6 +18,7 @@ export interface InspectorStripProps {
   highlightedIndex: number | null;
   onHoverShape: (index: number | null) => void;
   hideMetrics: boolean;
+  showLiveStream?: boolean;
   exportBaseName: string;
 }
 
@@ -108,11 +109,14 @@ export function InspectorStrip({
   highlightedIndex,
   onHoverShape,
   hideMetrics,
+  showLiveStream = false,
   exportBaseName,
 }: InspectorStripProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const scrubberId = useId();
+  const streamPreRef = useRef<HTMLPreElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
 
   const isStreaming =
     stream.status === "streaming_1" || stream.status === "retrying_2";
@@ -126,9 +130,29 @@ export function InspectorStrip({
   const badge = formatStatusBadge(stream.status);
   const rawJsonText =
     activeSnapshot?.rawOutput ??
-    (isStreaming && viewedAttempt === stream.currentAttempt
-      ? stream.liveRawOutput
-      : "");
+    (viewedAttempt === stream.currentAttempt ? stream.liveRawOutput : "");
+
+  const isViewingLiveAttempt =
+    isStreaming && viewedAttempt === stream.currentAttempt;
+
+  useEffect(() => {
+    pinnedToBottomRef.current = true;
+  }, [viewedAttempt]);
+
+  useEffect(() => {
+    if (!showLiveStream || !pinnedToBottomRef.current) return;
+    const el = streamPreRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [rawJsonText, showLiveStream, viewedAttempt]);
+
+  const handleStreamScroll = () => {
+    const el = streamPreRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedToBottomRef.current = distanceFromBottom <= 24;
+  };
 
   const errors = activeSnapshot?.errors ?? [];
   const warnings = activeSnapshot?.warnings ?? [];
@@ -312,6 +336,47 @@ export function InspectorStrip({
           <p className="text-slate-500">&gt; Enter a prompt and press Duel! to start</p>
         )}
       </div>
+
+      {/* Live Token Stream Panel (auto-scrolling raw JSON) */}
+      {showLiveStream && stream.status !== "idle" ? (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-400">
+              {isViewingLiveAttempt ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 status-pulse" />
+              ) : null}
+              Live JSON Stream (Attempt {viewedAttempt})
+            </span>
+            <span className="font-mono text-slate-500 tabular-nums">
+              {rawJsonText.length.toLocaleString()} chars
+            </span>
+          </div>
+          <pre
+            ref={streamPreRef}
+            onScroll={handleStreamScroll}
+            aria-label={`Live JSON stream for attempt ${viewedAttempt}`}
+            className="h-28 overflow-y-auto rounded border border-slate-800 bg-slate-950/90 p-2 font-mono text-[11px] leading-relaxed text-cyan-100/90 whitespace-pre-wrap break-all"
+          >
+            {rawJsonText ? (
+              <>
+                {rawJsonText}
+                {isViewingLiveAttempt ? (
+                  <span
+                    aria-hidden="true"
+                    className="ml-0.5 inline-block h-3 w-1.5 align-middle bg-cyan-400 status-pulse"
+                  />
+                ) : null}
+              </>
+            ) : isViewingLiveAttempt ? (
+              <span className="text-slate-500 italic">
+                Thinking... waiting for first JSON token
+              </span>
+            ) : (
+              <span className="text-slate-500 italic">No tokens received</span>
+            )}
+          </pre>
+        </div>
+      ) : null}
 
       {/* Row 4: Action buttons */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
