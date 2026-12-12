@@ -21,6 +21,29 @@ Doodle Duel pits **Gemini 3.8 Flash** and **Claude Haiku** side by side to draw 
    ```
    Open `http://localhost:5173`. The top bar runs a `/api/health` preflight check automatically.
 
+## How It Works
+
+The models never send an image. They only describe a picture as JSON. The server builds the prompt, streams both replies, checks them, and retries once on failure. The browser then draws the shapes as SVG.
+
+```mermaid
+flowchart TD
+    A["You press <b>Duel!</b><br/>(prompt + mode only)"] --> B["Server resolves task rules<br/>(shape count, palette)"]
+    B --> C["Build prompt:<br/>instructions + JSON drawing schema + rules"]
+    C --> D["Call 2 random models in parallel<br/>(Gemini / Claude), streaming"]
+    D --> E["Incremental parser pulls out<br/>each finished shape"]
+    E -->|"shape_preview (SSE)"| L["Browser draws shapes live"]
+    D --> F{"Validate full reply<br/>1. strict JSON<br/>2. Zod schema<br/>3. drawing rules"}
+    F -->|valid| G["Final drawing sent to browser"]
+    F -->|"failed, attempt 1"| H["Send errors back to the model<br/>and ask again"]
+    H --> D
+    F -->|"failed, attempt 2"| I["Marked failed<br/>(errors shown in inspector)"]
+    G --> J["Browser renders JSON as SVG"]
+    I --> J
+    J --> K["You vote blind,<br/>then names, time, tokens and cost are revealed"]
+```
+
+The Benchmark tab runs the same pipeline on 12 fixed tasks to compare how often each model follows the format and rules.
+
 ## Features
 
 - **Dual-Canvas Streaming Arena:** Independent `POST /api/draw/stream` SSE streams per model render shapes live as JSON objects close via a depth-aware incremental parser (`shared/incremental-parser.ts`), then reconcile against the validated drawing on completion.
