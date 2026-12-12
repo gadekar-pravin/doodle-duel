@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MODEL_CATALOG, type PublicModelInfo } from "../../shared/models";
 import { Arena } from "./components/Arena";
 import { BenchmarkView } from "./components/BenchmarkView";
+import { useVoteRecord, type VoteTally } from "./hooks/useVoteRecord";
 
 interface HealthResponse {
   ok: boolean;
@@ -22,10 +23,58 @@ const FALLBACK_MODELS: PublicModelInfo[] = MODEL_CATALOG.map((spec) => ({
 
 type ActiveTab = "arena" | "benchmark";
 
+function RecordStrip({
+  tally,
+  onClear,
+}: {
+  tally: VoteTally;
+  onClear: () => void;
+}) {
+  const leaderWins = tally.items[0]?.wins ?? 0;
+  const leaderIsUnique =
+    leaderWins > 0 && (tally.items[1]?.wins ?? 0) < leaderWins;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-muted">
+      <span className="uppercase tracking-[0.08em]">Record</span>
+      {tally.total === 0 ? (
+        <span>No votes yet</span>
+      ) : (
+        <>
+          {tally.items.map((item, idx) => (
+            <span
+              key={item.id}
+              className={
+                idx === 0 && leaderIsUnique
+                  ? "font-semibold text-corner-a"
+                  : "text-paper"
+              }
+            >
+              {item.label} {item.wins}
+            </span>
+          ))}
+          <span>Ties {tally.ties}</span>
+          <button
+            type="button"
+            onClick={onClear}
+            title="Clear saved blind votes"
+            className="min-h-11 cursor-pointer px-1.5 text-muted underline hover:text-paper"
+          >
+            Clear
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<ActiveTab>("arena");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+
+  const models = health?.models ?? FALLBACK_MODELS;
+  const { tally, recordVote, clearVotes } = useVoteRecord(models);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -45,41 +94,42 @@ export function App() {
   }, []);
 
   const healthBadge = healthError
-    ? { label: "API Offline", cls: "border-rose-500/40 bg-rose-500/15 text-rose-300" }
+    ? { label: "API offline", cls: "text-coral", dot: "bg-coral" }
     : !health
-      ? { label: "Health: ...", cls: "border-slate-700 bg-slate-800 text-slate-400" }
+      ? { label: "Checking API", cls: "text-muted", dot: "bg-muted" }
       : health.ok
-        ? { label: "Health: OK", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" }
-        : { label: "Keys Missing", cls: "border-amber-500/40 bg-amber-500/15 text-amber-200" };
+        ? { label: "API OK", cls: "text-ok", dot: "bg-ok" }
+        : { label: "Keys missing", cls: "text-corner-a", dot: "bg-corner-a" };
+
+  const navButtonCls = (active: boolean) =>
+    `min-h-11 cursor-pointer border px-[18px] font-display text-base uppercase tracking-[0.06em] ${
+      active
+        ? "border-paper bg-paper text-ink"
+        : "border-line-strong bg-transparent text-paper hover:border-paper"
+    }`;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-baseline gap-3">
-            <h1 className="text-base font-extrabold tracking-tight text-white sm:text-lg">
-              DOODLE DUEL
-            </h1>
-            <span className="hidden text-xs text-slate-400 sm:inline">
-              Watch LLMs draw in JSON
+    <div
+      className={`min-h-screen ${tab === "arena" ? "fit:flex fit:h-dvh fit:flex-col" : ""}`}
+    >
+      <header className="z-20 border-b border-line bg-ink md:sticky md:top-0">
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 py-3">
+          <div className="flex items-baseline gap-3.5">
+            <span className="font-display text-[28px] tracking-[0.02em]">
+              DOODLE <span className="text-corner-a">DUEL</span>
             </span>
+            <span className="text-sm text-muted">Watch LLMs draw in JSON</span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <nav
-              aria-label="Primary views"
-              className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs"
-            >
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <RecordStrip tally={tally} onClear={clearVotes} />
+
+            <nav aria-label="Primary views" className="flex gap-1">
               <button
                 type="button"
                 onClick={() => setTab("arena")}
                 aria-current={tab === "arena" ? "page" : undefined}
-                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
-                  tab === "arena"
-                    ? "bg-slate-800 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
+                className={navButtonCls(tab === "arena")}
               >
                 Arena
               </button>
@@ -87,49 +137,54 @@ export function App() {
                 type="button"
                 onClick={() => setTab("benchmark")}
                 aria-current={tab === "benchmark" ? "page" : undefined}
-                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
-                  tab === "benchmark"
-                    ? "bg-slate-800 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
+                className={navButtonCls(tab === "benchmark")}
               >
                 Benchmark
               </button>
             </nav>
 
             <span
-              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${healthBadge.cls}`}
+              className={`inline-flex items-center gap-2 font-mono text-xs ${healthBadge.cls}`}
             >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${healthBadge.dot}`}
+              />
               {healthBadge.label}
             </span>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
-        {/* Preflight API Key / Server Health Banner */}
+      <main
+        className={`mx-auto w-full max-w-[1320px] space-y-5 px-6 pt-5 pb-12 ${
+          tab === "arena" ? "fit:flex fit:min-h-0 fit:flex-1 fit:flex-col fit:pt-4 fit:pb-4" : ""
+        }`}
+      >
         {healthError ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200"
+            className="border border-coral bg-panel px-4 py-3 text-sm text-paper"
           >
-            <strong>API server unreachable ({healthError}).</strong> Start the app
-            with <code className="rounded bg-slate-950 px-1.5 py-0.5">npm run dev</code>{" "}
+            <strong className="text-coral">
+              API server unreachable ({healthError}).
+            </strong>{" "}
+            Start the app with{" "}
+            <code className="bg-ink px-1.5 py-0.5 font-mono text-xs">npm run dev</code>{" "}
             so both the Hono proxy and Vite dev server are running.
           </div>
         ) : health && !health.ok ? (
           <div
             role="alert"
-            className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-100 space-y-1"
+            className="space-y-1 border border-coral bg-panel px-4 py-3 text-sm text-paper"
           >
             <p className="font-semibold">
-              Missing API keys — copy{" "}
-              <code className="rounded bg-slate-950 px-1 py-0.5">.env.example</code>{" "}
-              to <code className="rounded bg-slate-950 px-1 py-0.5">.env</code> and
+              <span className="text-coral">Missing API keys.</span> Copy{" "}
+              <code className="bg-ink px-1 py-0.5 font-mono text-xs">.env.example</code>{" "}
+              to <code className="bg-ink px-1 py-0.5 font-mono text-xs">.env</code> and
               restart the server:
             </p>
-            <p className="font-mono text-[11px] text-amber-200/90">
+            <p className="font-mono text-xs text-muted">
               GEMINI_API_KEY ({health.providers.gemini.model}):{" "}
               {health.providers.gemini.configured ? "configured" : "MISSING"} ·
               ANTHROPIC_API_KEY ({health.providers.anthropic.model}):{" "}
@@ -139,7 +194,7 @@ export function App() {
         ) : null}
 
         {tab === "arena" ? (
-          <Arena models={health?.models ?? FALLBACK_MODELS} />
+          <Arena models={models} onRecordVote={recordVote} />
         ) : (
           <BenchmarkView />
         )}

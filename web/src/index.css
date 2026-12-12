@@ -1,8 +1,47 @@
+@import "@fontsource/anton/latin-400.css";
+@import "@fontsource/barlow/latin-400.css";
+@import "@fontsource/barlow/latin-500.css";
+@import "@fontsource/barlow/latin-600.css";
+@import "@fontsource/barlow/latin-700.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-600.css";
 @import "tailwindcss";
+
+/* Screens big enough for the Arena to fit without page scrolling */
+@custom-variant fit (@media (min-width: 75rem) and (min-height: 720px));
+
+/* Fight-card design tokens */
+@theme {
+  --font-sans: "Barlow", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-display: "Anton", "Arial Narrow", Impact, sans-serif;
+
+  --color-ink: #0c0b0a;
+  --color-panel: #171513;
+  --color-line: #2a2622;
+  --color-line-strong: #3a3530;
+  --color-paper: #f2ede4;
+  --color-muted: #a39e94;
+  --color-corner-a: #ffb81c;
+  --color-corner-b: #5b8cff;
+  --color-coral: #ff6b5b;
+  --color-ok: #5fd38d;
+}
 
 :root {
   color-scheme: dark;
-  accent-color: #22d3ee;
+  accent-color: var(--color-paper);
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-ink);
+  background-image: radial-gradient(#1d1a17 1px, transparent 1px);
+  background-size: 14px 14px;
+  color: var(--color-paper);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.4;
 }
 
 @keyframes shape-pop {
@@ -17,7 +56,7 @@
     opacity: 1;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.3;
   }
 }
 

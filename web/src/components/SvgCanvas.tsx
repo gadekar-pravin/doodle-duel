@@ -227,7 +227,7 @@ export function SvgCanvas({
   const resolvedBg = background ?? "#FFFFFF";
 
   return (
-    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-slate-700/80 bg-slate-950 shadow-inner">
+    <div className="relative aspect-square w-full overflow-hidden border border-line bg-ink">
       <svg
         viewBox={`0 0 ${CANVAS_SIZE} ${CANVAS_SIZE}`}
         className="h-full w-full block"
@@ -253,8 +253,8 @@ export function SvgCanvas({
       </svg>
 
       {shapes.length === 0 ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/75 px-4 text-center">
-          <span className="text-sm text-slate-400">{emptyLabel}</span>
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-ink/75 px-4 text-center">
+          <span className="font-mono text-sm text-muted">{emptyLabel}</span>
         </div>
       ) : null}
     </div>
